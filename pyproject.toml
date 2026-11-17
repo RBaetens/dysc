@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ezfilter"
+version = "0.0.1"
+description = "A variety of filters for state estimation of dynamical systems."
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [
+    { name = "Robben Baetens", email = "robben.baetens@ugent.be" }
+]
+
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "matplotlib>=3.7"
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["ezfilter*"]
