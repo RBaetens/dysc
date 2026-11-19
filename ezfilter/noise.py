@@ -3,21 +3,55 @@ import numpy as np
 from . import _checks
 
 class _BaseNoise():
+    """A base class to enable type checking for noise in general."""
     def __init__(self):
         return
 
 class StationaryGaussianWhiteNoise(_BaseNoise):
+    """Stationary Gaussian white noise process.
+
+    This process can be sampled to generate sequences of noise for 
+    simulations. 
+
+    ### Parameters
+    - n: int (Optional)
+
+        Number of components of each noise sample. Each sample is a 
+        a 1D array of size n. Default is 1. 
+
+    - mu: scalar or array (Optional)
+
+        Expected value or bias of the noise. Should be a numerical 
+        scalar or a 1D array of size n of numerical scalars. 
+        Default is 0. 
+
+    - cov: scalar or array (Optional)
+
+        Autocovariance of the noise. Should be a strictly positive 
+        scalar for n=1 or a square, positive definite matrix for n>1. 
+
+    - seed: None or int (Optional)
+
+        Seed passed to random number generator. Default is None
+    
+    ### Attributes
+    - rng: numpy.random.default_rng(seed=seed)
+
+        Random number generator used to draw samples.
+    """
+
     def __init__(self, n=1, mu=0, cov=1, seed=None):
         # Input checking
         if not(seed is None):
-            _checks.is_int
+            _checks.is_int(seed, "seed")
+        self.seed = seed
         
         _checks.is_strict_pos_int(n, "n")
         self.n = n
 
         if self.n == 1:
             _checks.is_num(mu, "mu")
-            _checks.is_pos_num(cov, "cov")
+            _checks.is_strict_pos_num(cov, "cov")
             self.mu = mu
             self.cov = cov
         else:
@@ -38,21 +72,52 @@ class StationaryGaussianWhiteNoise(_BaseNoise):
         return
     
     def sample(self, k=1):
+        """Generate k samples of the noise process.
+
+        ### Parameters
+        - k: int (Optional)
+
+            Amount of samples to generate. Default is 1.
+        
+        ### Returns
+        - samples: array
+
+            Numpy array of floats of shape (n, k).
+        """
+
         # Check input
         _checks.is_strict_pos_int(k, "k")
 
         # Generate noise
         if self.n == 1:
-            res = self.rng.standard_normal(size=k) * np.sqrt(self.cov) + self.mu
+            samples = self.rng.standard_normal(size=k) * np.sqrt(self.cov) + self.mu
             if k == 1:
-                res = res.reshape((1, ))
+                samples = samples.reshape((1, ))
             else:
-                res = res.reshape((1, -1))
+                samples = samples.reshape((1, -1))
         else:
-            res = self.rng.multivariate_normal(self.mu, self.cov, size=k)
+            samples = self.rng.multivariate_normal(self.mu, self.cov, size=k)
             if k == 1:
-                res = res.squeeze()
+                samples = samples.squeeze()
             else:
-                res = res.transpose()
+                samples = samples.transpose()
 
-        return res
+        return samples
+
+    def reset(self, new_seed=None):
+        """Reset the random number generator.
+
+        ### Parameters
+        - new_seed: None or int (Optional)
+        
+            If None, reset to original seed, else reset to new_seed.
+            Default is None.
+        """
+
+        if not(new_seed is None):
+            _checks.is_int(new_seed, "new_seed")
+            self.seed = new_seed
+
+        self.rng = np.random.default_rng(seed=self.seed)
+
+        return

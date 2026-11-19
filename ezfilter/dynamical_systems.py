@@ -7,98 +7,120 @@ from .noise import _BaseNoise
 
 
 class _BaseLinearSystem():
-    def __init__(self, A=None, B=None, C=None, D=None, x0=None):
-        # Handle A
-        if A is None:
-            self.A = None
+    """Base class for linear (continuous and discrete) systems."""
+
+    def __init__(self, F, B=None, w=None, H=None, D=None, v=None, x0=None):
+        # Handle F
+        _checks.is_square_mat(F, "F")
+        self.F = F
+        self.n = F.shape[0]
+
+        # Handle B
+        if B is None:
             self.B = None
-            self.C = None
             self.D = None
-            self.x = None
-            self.n = None
-            self.m = None
-            self.p = None
-            self.system_defined = False
-            self.state_defined = False
+            self.m = 0
             self.input_allowed = False
-            self.output_allowed = False
         else:
-            _checks.is_square_mat(A, "A")
-            self.A = A
-            self.n = A.shape[0]
-            self.system_defined = True
+            _checks.is_mat(B, "B")
+            self.B = B
+            self.m = B.shape[1]
+            self.input_allowed = True
 
-            # Handle B
-            if B is None:
-                self.B = None
-                self.D = None
-                self.m = None
-                self.input_allowed = False
-            else:
-                _checks.is_mat(B, "B")
-                self.B = B
-                self.m = B.shape[1]
-                self.input_allowed = True
-            
-            # Handle C
-            if C is None:
-                self.C = None
-                self.D = None
-                self.p = None
-                self.output_allowed = False
-            else:
-                _checks.is_mat(C, "C")
-                self.C = C
-                self.p = C.shape[0]
-                self.output_allowed = True
+        # Handle w
+        if w is None:
+            self.process_noise = False
+        elif not isinstance(w, _BaseNoise):
+            raise TypeError(f"'w' should be None or a noise object, but is of type {type(w)} instead.")
+        else:
+            if w.n != self.n:
+                raise ValueError(f"'w' should generate samples of size {self.n}, but gives {w.n} instead.")
+            self.process_noise = True
+        self.w = w
+        
+        # Handle H
+        if H is None:
+            self.H = None
+            self.D = None
+            self.v = None
+            self.p = 0
+            self.output_allowed = False
+            self.D_defined = False
+            self.observation_noise = False
+        else:
+            _checks.is_mat(H, "H")
+            self.H = H
+            self.p = H.shape[0]
+            self.output_allowed = True
 
-                # Handle D
-                if self.input_allowed:
-                    if D is None:
-                        self.D = None
-                        self.D_defined = False
-                    else:
-                        _checks.is_mat(D, "D")
-                        self.D = D
-                        self.D_defined = True
-            
-            # Handle x0
-            if x0 is None:
-                self.x = None
-                self.state_defined = False
+            # Handle D
+            if self.input_allowed:
+                if D is None:
+                    self.D = None
+                    self.D_defined = False
+                else:
+                    _checks.is_mat(D, "D")
+                    self.D = D
+                    self.D_defined = True
+
+            # Handle v
+            if v is None:
+                self.observation_noise = False
+            elif not isinstance(v, _BaseNoise):
+                raise TypeError(f"'v' should be None or a noise object, but is of type {type(v)} instead.")
             else:
-                _checks.is_vec(x0, 'x0')
-                self.x = x0
-                self.state_defined = True
+                if v.n != self.p:
+                    raise ValueError(f"'v' should generate samples of size {self.p}, but gives {w.n} instead.")
+                self.observation_noise = True
+            self.v = v
+        
+        # Handle x0
+        if x0 is None:
+            self.x = None
+            self.state_defined = False
+        else:
+            _checks.is_vec(x0, 'x0')
+            self.x = x0
+            self.state_defined = True
         
         # Check n
         if self.input_allowed:
             if self.B.shape[0] != self.n:
-                raise ValueError(f"'A' is a {self.n}x{self.n} matrix, so 'B' should have {self.n} row(s), but is of shape {self.B.shape} instead.")
+                raise ValueError(f"'F' is a {self.n}x{self.n} matrix, so 'B' should have {self.n} row(s), but is of shape {self.B.shape} instead.")
         if self.output_allowed:
-            if self.C.shape[1] != self.n:
-                raise ValueError(f"'A' is a {self.n}x{self.n} matrix, so 'C' should have {self.n} column(s), but is of shape {self.C.shape} instead.")
+            if self.H.shape[1] != self.n:
+                raise ValueError(f"'F' is a {self.n}x{self.n} matrix, so 'H' should have {self.n} column(s), but is of shape {self.H.shape} instead.")
         if self.state_defined:
             if self.x.shape[0] != self.n:
-                raise ValueError(f"'A' is a {self.n}x{self.n} matrix, so 'x0' should have {self.n} element(s), but is of shape {self.x.shape} instead.")
+                raise ValueError(f"'F' is a {self.n}x{self.n} matrix, so 'x0' should have {self.n} element(s), but is of shape {self.x.shape} instead.")
         
         # Check m and p
         if self.D_defined:
             if self.D.shape[1] != self.m:
                 raise ValueError(f"'B' is a {self.n}x{self.m} matrix, so 'D' should have {self.m} column(s), but is of shape {self.D.shape} instead.")
             if self.D.shape[0] != self.p:
-                raise ValueError(f"'C' is a {self.p}x{self.n} matrix, so 'D' should have {self.p} row(s), but is of shape {self.D.shape} instead.")
+                raise ValueError(f"'H' is a {self.p}x{self.n} matrix, so 'D' should have {self.p} row(s), but is of shape {self.D.shape} instead.")
 
         return
     
     def get_state(self):
+        """Get the state of the system.
+        
+        ### Returns
+            - self.x: array
+
+                1D numpy array of size n.
+        """
         return self.x
     
     def set_state(self, x):
-        # Check if system is defined
-        if not self.system_defined:
-            raise RuntimeError("Tried to assign state to linear system but matrix A is not defined.")
+        """Assign a state to the system.
         
+        ### Parameters
+            - x: array
+
+                Should be a 1D numpy array of size n.
+        """
         # Check and set state
         if x is None:
             self.x = None
@@ -106,32 +128,132 @@ class _BaseLinearSystem():
         else:
             _checks.is_vec(x, 'x')
             if x.shape[0] != self.n:
-                raise ValueError(f"'A' is a {self.n}x{self.n} matrix, so 'x0' should have {self.n} element(s), but is of shape {x.shape} instead.")
+                raise ValueError(f"'F' is a {self.n}x{self.n} matrix, so 'x' should have {self.n} element(s), but is of shape {x.shape} instead.")
             self.x = x
             self.state_defined = True
         return
 
 class DiscreteLinearSystem(_BaseLinearSystem):
+    """Discrete linear dynamical system.
+    
+    Implementation of a dynamical system obeying the following 
+    equations: 
+
+        x_k = F x_{k-1} + B u_k + w_k
+        z_k = H x_k + D u_k + v_k
+
+    This system can be simulated. 
+
+    ### Parameters
+    - F: array
+
+        Square matrix (n, n) representing the state-transition model.
+    
+    - B: None or array (Optional)
+
+        Matrix (n, m) representing the control-input model. 
+        Default is None.
+    
+    - w: None or noise object (Optional)
+
+        Process noise generating samples of size n.
+    
+    - H: None or array (Optional)
+
+        Matrix (p, n) representing the observation model.
+        Default is None.
+
+    - D: None or array (Optional)
+
+        Matrix (p, m) representing effect of input on observations. 
+        Default is None.
+    
+    - v: None or noise object (Optional)
+    
+        Observation noise generating samples of size p.
+
+    - x0: None or array (Optional)
+
+        Vector (n, ) giving initial state of the system. 
+        Default is None.
+    
+    ### Attributes
+    - n: int
+
+        Dimension of the state space.
+    
+    - m: int
+
+        Dimension of the inputs.
+
+    - p: int
+
+        Dimension of the observations.
+    
+    - state_defined: bool
+
+        Whether the system has an (initial) state.
+
+    - input_allowed: bool
+
+        Whether the system takes control inputs.
+    
+    - process_noise: bool
+
+        Whether process noise is added to the system.
+
+    - output_allowed: bool
+
+        Whether the system returns observations.
+
+    - D_defined: bool
+
+        Whether D is defined.
+
+    - observation_noise: bool
+
+        Whether observation noise is added to the system.
+    """
+
     def __str__(self):
-        res = "DiscreteLinearSystem:\n"
-        if self.system_defined:
-            res = res + "x_k+1 = \n" + str(self.A) + " * x_k"
-            if self.input_allowed:
-                res = res + " +\n" + str(self.B) + " * u_k"
-            if self.output_allowed:
-                res = res + "\n\ny_k = \n" + str(self.C) + " * x_k"
-            if self.D_defined:
-                res = res + " +\n" + str(self.D) + " * u_k"
-            if self.state_defined:
-                res = res + "\n\nx = " + str(self.x)
-        else:
-            res = res + "    Not defined"
+        """To print a DiscreteLinearSystem."""
+
+        res = "DiscreteLinearSystem:\n" + "x_k = \n" + str(self.F) + " * x_k-1"
+        if self.input_allowed:
+            res = res + " +\n" + str(self.B) + " * u_k"
+        if self.output_allowed:
+            res = res + "\n\ny_k = \n" + str(self.H) + " * x_k"
+        if self.D_defined:
+            res = res + " +\n" + str(self.D) + " * u_k"
+        if self.state_defined:
+            res = res + "\n\nx = " + str(self.x)
+
         return res
 
     def run(self, u=None, k=1, update_state=True, last_state=False):
-        # Check if system and state are defined
-        if not self.system_defined:
-            raise RuntimeError("Tried to run linear system but matrix A is not defined.")
+        """Simulate the dynamical system.
+
+        ### Parameters
+        - u: None or array (Optional)
+
+            ...
+
+        - k: int (Optional)
+
+            Amount of steps of the discrete system to simulate.
+
+        - update_state: bool (Optional)
+
+            Whether to set self.x to the end result of the simulation.
+
+        - last_state: bool (Optional)
+
+            ...
+        
+        ### Returns
+        ...
+        """
+        # Check if state is defined
         if not self.state_defined:
             raise RuntimeError("Tried to run linear system but state x is not defined. The state can be defined using set_state() or during initialization.")
         
