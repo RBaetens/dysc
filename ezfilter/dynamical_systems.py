@@ -5,6 +5,9 @@ from . import _checks
 from .noise import _BaseNoise
 
 
+##################
+# LINEAR SYSTEMS #
+##################
 
 class _BaseLinearSystem():
     """Base class for linear (continuous and discrete) systems."""
@@ -70,7 +73,7 @@ class _BaseLinearSystem():
                 raise TypeError(f"'v' should be None or a noise object, but is of type {type(v)} instead.")
             else:
                 if v.n != self.p:
-                    raise ValueError(f"'v' should generate samples of size {self.p}, but gives {w.n} instead.")
+                    raise ValueError(f"'v' should generate samples of size {self.p}, but gives {v.n} instead.")
                 self.observation_noise = True
             self.v = v
         
@@ -121,6 +124,7 @@ class _BaseLinearSystem():
 
                 Should be a 1D numpy array of size n.
         """
+
         # Check and set state
         if x is None:
             self.x = None
@@ -221,45 +225,57 @@ class DiscreteLinearSystem(_BaseLinearSystem):
         res = "DiscreteLinearSystem:\n" + "x_k = \n" + str(self.F) + " * x_k-1"
         if self.input_allowed:
             res = res + " +\n" + str(self.B) + " * u_k"
+        if self.process_noise:
+            res = res + " + w_k"
         if self.output_allowed:
-            res = res + "\n\ny_k = \n" + str(self.H) + " * x_k"
+            res = res + "\n\nz_k = \n" + str(self.H) + " * x_k"
         if self.D_defined:
             res = res + " +\n" + str(self.D) + " * u_k"
+        if self.observation_noise:
+            res = res + " + v_k"
         if self.state_defined:
-            res = res + "\n\nx = " + str(self.x)
+            res = res + "\n\nx = \n" + str(self.x.reshape((-1, 1)))
 
         return res
 
-    def run(self, u=None, k=1, update_state=True, last_state=False):
+    def run(self, k=1, u=None, update_state=True, include_x0=False):
         """Simulate the dynamical system.
 
         ### Parameters
+        - k: int (Optional)
+        
+            Amount of steps of the discrete system to simulate.
+            
         - u: None or array (Optional)
 
-            ...
-
-        - k: int (Optional)
-
-            Amount of steps of the discrete system to simulate.
+            Inputs to the dynamical system, of size (m, q). 
+            'q' overwrites 'k' if u is not None.
+            Default is None.
 
         - update_state: bool (Optional)
 
             Whether to set self.x to the end result of the simulation.
+        
+        - include_x0: bool (Optional)
 
-        - last_state: bool (Optional)
-
-            ...
+            Whether to include the initial state in the output.
         
         ### Returns
-        ...
+        - res: tuple
+            (x, z) where x are the simulated states and z the corresponding 
+            observations or None for a system without observations. 
+            x and z are arrays of size n and p if a=1, and of 
+            size (n, a) and (p, a) if a>1, where a is the number of inputs 
+            or steps, plus one if include_x0 is True.
         """
+
         # Check if state is defined
         if not self.state_defined:
             raise RuntimeError("Tried to run linear system but state x is not defined. The state can be defined using set_state() or during initialization.")
         
         # Check input arguments
         _checks.is_bool(update_state, "update_state")
-        _checks.is_bool(last_state, "last_state")
+        _checks.is_bool(include_x0, "include_x0")
 
         if u is None:
             run_with_input = False
@@ -283,55 +299,93 @@ class DiscreteLinearSystem(_BaseLinearSystem):
         ## One step
         if k == 1:
             # Next state
-            if run_with_input:
-                x1 = (np.matmul(self.A, self.x.reshape((-1, 1))) + np.matmul(self.B, u)).flatten()
+            if self.process_noise:
+                w0 = self.w.sample().reshape((-1, 1))
             else:
-                x1 = np.matmul(self.A, self.x.reshape((-1, 1))).flatten()
+                w0 = np.zeros((self.n, 1))
+
+            if run_with_input:
+                x1 = np.matmul(self.F, self.x.reshape((-1, 1))) + np.matmul(self.B, u) + w0
+            else:
+                x1 = np.matmul(self.F, self.x.reshape((-1, 1))) + w0
             
             # Next output
             if self.output_allowed:
-                if not(self.D is None) and run_with_input:
-                    y0 = (np.matmul(self.C, self.x.reshape((-1, 1))) + np.matmul(self.D, u)).flatten()
+                if self.observation_noise:
+                    v0 = self.v.sample().reshape((-1, 1))
+                    v1 = self.v.sample().reshape((-1, 1))
                 else:
-                    y0 = np.matmul(self.C, self.x.reshape((-1, 1))).flatten()
-                res = (self.x, y0)
+                    v0 = np.zeros((self.p, 1))
+                    v1 = np.zeros((self.p, 1))
+
+                if self.D_defined and run_with_input:
+                    z1 = np.matmul(self.H, x1) + np.matmul(self.D, u) + v1
+                else:
+                    z1 = np.matmul(self.H, x1) + v1
+                z0 = np.matmul(self.H, self.x.reshape((-1, 1))) + v0 # + np.matmul(self.D, u)    This u is not known, so just ignore it, even in the fisrt case ? (^_^) ?
+
+            # Assemble result
+            if include_x0 and self.output_allowed:
+                res = (np.concat((self.x.reshape((-1, 1)), x1), axis=1), np.concat((z0, z1), axis=1))
+            elif include_x0:
+                res = (np.concat((self.x.reshape((-1, 1)), x1), axis=1), None)
+            elif self.output_allowed:
+                res = (x1.flatten(), z1.flatten())
             else:
-                res = self.x
-            
+                res = (x1.flatten(), None)
+
             # Update state
             if update_state:
-                self.x = x1
+                self.x = x1.flatten()
             
         ## Multiple steps
         else:
-            # Next states
-            if last_state:
-                k_x = k+1
+            # Next states            
+            x = np.zeros((self.n, k))
+
+            if self.process_noise:
+                w = self.w.sample(k=k)
             else:
-                k_x = k
-            
-            x = np.zeros((self.n, k_x))
-            x[:, 0] = self.x
+                w = np.zeros((self.n, k))
 
             if run_with_input:
-                for i in np.arange(k_x-1):
-                    x[:, i+1] = (np.matmul(self.A, x[:, i].reshape((-1, 1))) + np.matmul(self.B, u[:, i].reshape((-1, 1)))).flatten()
+                x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + np.matmul(self.B, u[:, 0].reshape((-1, 1))) + w[:, 0].reshape((-1, 1))).flatten()
+                for i in np.arange(k-1):
+                    x[:, i+1] = (np.matmul(self.F, x[:, i].reshape((-1, 1))) + np.matmul(self.B, u[:, i].reshape((-1, 1))) + w[:, i+1].reshape((-1, 1))).flatten()
             else:
-                for i in np.arange(k_x-1):
-                    x[:, i+1] = np.matmul(self.A, x[:, i].reshape((-1, 1))).flatten()
+                x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + w[:, 0].reshape((-1, 1))).flatten()
+                for i in np.arange(k-1):
+                    x[:, i+1] = np.matmul(self.F, x[:, i].reshape((-1, 1)) + w[:, i+1].reshape((-1, 1))).flatten()
 
             # Next outputs
             if self.output_allowed:
-                y = np.zeros((self.p, k))
-                if not(self.D is None) and run_with_input:
+                z = np.zeros((self.p, k))
+
+                if self.observation_noise:
+                    v0 = self.v.sample().reshape((-1, 1))
+                    v = self.v.sample(k=k)
+                else:
+                    v0 = np.zeros((self.p, 1))
+                    v = np.zeros((self.n, k))
+                
+                if self.D_defined and run_with_input:
                     for i in np.arange(k):
-                        y[:, i] = (np.matmul(self.C, x[:, i].reshape((-1, 1))) + np.matmul(self.D, u[:, i].reshape((-1, 1)))).flatten()
+                        z[:, i] = (np.matmul(self.H, x[:, i].reshape((-1, 1))) + np.matmul(self.D, u[:, i].reshape((-1, 1)))).flatten()
                 else:
                     for i in np.arange(k):
-                        y[:, i] = np.matmul(self.C, x[:, i].reshape((-1, 1))).flatten()
-                res = (x, y)
+                        z[:, i] = np.matmul(self.H, x[:, i].reshape((-1, 1))).flatten()
+                z = z + v
+                z0 = np.matmul(self.H, self.x.reshape((-1, 1))) + v0
+
+            # Assemble result
+            if include_x0 and self.output_allowed:
+                res = (np.concat((self.x.reshape((-1, 1)), x), axis=1), np.concat((z0, z), axis=1))
+            elif include_x0:
+                res = (np.concat((self.x.reshape((-1, 1)), x), axis=1), None)
+            elif self.output_allowed:
+                res = (x, z)
             else:
-                res = x
+                res = (x, None)
             
             # Update state
             if update_state:
@@ -340,217 +394,483 @@ class DiscreteLinearSystem(_BaseLinearSystem):
         return res
 
 class ContinuousLinearSystem(_BaseLinearSystem):
+    """Continuous linear dynamical system.
+    
+    Implementation of a dynamical system obeying the following 
+    equations: 
+
+        x' = F x(t) + B u(t) + w(t)
+        z(t) = H x(t) + D u(t) + v(t)
+
+    This system can be simulated. 
+
+    ### Parameters
+    - F: array
+
+        Square matrix (n, n) representing the state-transition model.
+    
+    - B: None or array (Optional)
+
+        Matrix (n, m) representing the control-input model. 
+        Default is None.
+    
+    - w: None or noise object (Optional)
+
+        Process noise generating samples of size n.
+    
+    - H: None or array (Optional)
+
+        Matrix (p, n) representing the observation model.
+        Default is None.
+
+    - D: None or array (Optional)
+
+        Matrix (p, m) representing effect of input on observations. 
+        Default is None.
+    
+    - v: None or noise object (Optional)
+    
+        Observation noise generating samples of size p.
+
+    - x0: None or array (Optional)
+
+        Vector (n, ) giving initial state of the system. 
+        Default is None.
+    
+    ### Attributes
+    - n: int
+
+        Dimension of the state space.
+    
+    - m: int
+
+        Dimension of the inputs.
+
+    - p: int
+
+        Dimension of the observations.
+    
+    - state_defined: bool
+
+        Whether the system has an (initial) state.
+
+    - input_allowed: bool
+
+        Whether the system takes control inputs.
+    
+    - process_noise: bool
+
+        Whether process noise is added to the system.
+
+    - output_allowed: bool
+
+        Whether the system returns observations.
+
+    - D_defined: bool
+
+        Whether D is defined.
+
+    - observation_noise: bool
+
+        Whether observation noise is added to the system.
+    """
+    
     def __str__(self):
-        res = "ContinuousLinearSystem:\n"
-        if self.system_defined:
-            res = res + "x'(t) = \n" + str(self.A) + " * x(t)"
-            if self.input_allowed:
-                res = res + " +\n" + str(self.B) + " * u(t)"
-            if self.output_allowed:
-                res = res + "\n\ny(t) = \n" + str(self.C) + " * x(t)"
-            if self.D_defined:
-                res = res + " +\n" + str(self.D) + " * u(t)"
-            if self.state_defined:
-                res = res + "\n\nx = " + str(self.x)
-        else:
-            res = res + "    Not defined"
+        res = "ContinuousLinearSystem:\nx'(t) = \n" + str(self.F) + " * x(t)"
+        if self.input_allowed:
+            res = res + " +\n" + str(self.B) + " * u(t)"
+        if self.process_noise:
+            res = res + " + w(t)"
+        if self.output_allowed:
+            res = res + "\n\nz(t) = \n" + str(self.H) + " * x(t)"
+        if self.D_defined:
+            res = res + " +\n" + str(self.D) + " * u(t)"
+        if self.observation_noise:
+            res = res + " + v(t)"
+        if self.state_defined:
+            res = res + "\n\nx = \n" + str(self.x.reshape((-1, 1)))
         return res
 
-    def run(self):
-        return
+    def run(self, T, num=100, u=None, update_state=True):
+        """Simulate the dynamical system.
+
+        ### Parameters
+        - T: float
+        
+            Time to simulate the continuous system for.
+        
+        - num: int (Optional)
+        
+            Number of equally spaced points in time that are evaluated.
+            
+        - u: None or callable (Optional)
+
+            Inputs to the dynamical system, as a function of time.
+            Default is None.
+
+        - update_state: bool (Optional)
+
+            Whether to set self.x to the end result of the simulation.
+        
+        ### Returns
+        - res: tuple
+            (t, x, z) where t is the time axis, x are the simulated states 
+            and z the corresponding observations or None for a system without 
+            observations. t, x and z are arrays of size (num, ), (n, num) 
+            and (p, num), respectively.
+        """
+
+        # Check if state is defined
+        if not self.state_defined:
+            raise RuntimeError("Tried to run linear system but state x is not defined. The state can be defined using set_state() or during initialization.")
+        
+        # Check input arguments
+        _checks.is_bool(update_state, "update_state")
+        _checks.is_strict_pos_num(T, "T")
+        _checks.is_strict_pos_int(num, "num")
+
+        if u is None:
+            run_with_input = False
+        else:
+            run_with_input = True
+            if not self.input_allowed:
+                raise RuntimeError("Tried to run linear system with input 'u' but B is not defined.")
+            
+            if not callable(u):
+                raise TypeError("'u' should be either None or a callable function.")
+            
+            u_argcount = u.__code__.co_argcount
+            if u_argcount != 1:
+                raise ValueError(f"'u' should be a function of one variable, like u(t), but takes {u_argcount} arguments.")
+            
+            try:
+                ut = u(0.0)
+                _checks.is_vec(ut, "output of u")
+            except:
+                raise ValueError("'u' should accept scalar floats as input.")
+            
+            if ut.size != self.m:
+                raise ValueError(f"'u' should give result of length {self.m} but result has length {ut.size} instead.")
+        
+        # Define initial value problem
+        t_eval = np.linspace(0, T, num=num)
+
+        if run_with_input:
+            if self.process_noise:
+                w = self.w.sample(k=num) # can't generate noise in f_ivp cause than solver might not converge
+                def f_ivp(t, x):
+                    ut = u(t).reshape((-1, 1))
+                    wt = w[:, np.argmax(t_eval > t)].reshape((-1, 1))
+                    return (np.matmul(self.F, x.reshape((-1, 1))) + np.matmul(self.B, ut) + wt).flatten()
+
+            else:
+                def f_ivp(t, x):
+                    ut = u(t).reshape((-1, 1))
+                    return (np.matmul(self.F, x.reshape((-1, 1))) + np.matmul(self.B, ut)).flatten()
+            
+        else:
+            if self.process_noise:
+                w = self.w.sample(k=num)
+                def f_ivp(t, x):
+                    wt = w[:, np.argmax(t_eval > t)].reshape((-1, 1))
+                    return (np.matmul(self.F, x.reshape((-1, 1))) + wt).flatten()
+            else:
+                def f_ivp(t, x):
+                    return np.matmul(self.F, x.reshape((-1, 1))).flatten()
+        
+        # Solve initial value problem and unpack solution
+        ivp_res = solve_ivp(f_ivp, (0, T), self.x, t_eval=t_eval)
+
+        if ivp_res.status == 0:
+            t = ivp_res.t
+            x = ivp_res.y
+        else:
+            raise RuntimeError("scipy.integrate.solve_ivp failed")
+        
+        # Calculate corresponding outputs
+        if self.output_allowed:
+            z = np.zeros((self.p, num))
+
+            if self.D_defined and run_with_input:
+                for i in np.arange(num):
+                    z[:, i] = (np.matmul(self.H, x[:, i].reshape((-1, 1))) + np.matmul(self.D, u(t[i]).reshape((-1, 1)))).flatten()
+            
+            else:
+                for i in np.arange(num):
+                    z[:, i] = np.matmul(self.H, x[:, i].reshape((-1, 1))).flatten()
+            
+            if self.observation_noise:
+                z = z + self.v.sample(k=num)
+        else:
+            z = None
+            
+        # Update state
+        if update_state:
+            self.x = x[:, -1]
+
+        return (t, x, z)
 
 
+#####################
+# NONLINEAR SYSTEMS #
+#####################
 
 class _BaseNonlinearSystem():
-    def __init__(self, f=None, n=None, m=None, v=None, g=None, p=None, w=None, x0=None):
+    """Base class for nonlinear (continuous and discrete) systems."""
+
+    def __init__(self, f, n, m=None, w=None, h=None, p=None, v=None, x0=None):
         # Handle f
-        if f is None:
-            self.f = None
-            self.n = None
+        if not callable(f):
+            raise TypeError("'f' should be a callable function.")
+        f_argcount = f.__code__.co_argcount
+        if f_argcount == 1:
+            self.input_allowed = False
+        elif f_argcount == 2:
+            self.input_allowed = True
+        else:
+            raise ValueError(f"'f' should take 1 or 2 arguments (not counting *args and **kwargs) but it takes {f_argcount} instead.")
+        self.f = f
+
+        # Handle n
+        _checks.is_strict_pos_int(n, "n")
+        self.n = n
+
+        # Handle m
+        if (m is None) and self.input_allowed:
+            raise TypeError("'m' can't be None if 'f' takes 2 arguments.")
+        elif (m is None):
             self.m = None
-            self.v = None
-            self.g = None
+        else:
+            _checks.is_strict_pos_int(m, "m")
+            self.m = m
+
+        # Handle w
+        if w is None:
+            self.process_noise = False
+        elif not isinstance(w, _BaseNoise):
+            raise TypeError(f"'w' should be None or a noise object, but is of type {type(w)} instead.")
+        else:
+            if w.n != self.n:
+                raise ValueError(f"'w' should generate samples of size {self.n}, but gives {w.n} instead.")
+            self.process_noise = True
+        self.w = w
+
+        # Handle h
+        if h is None:
+            self.h = None
             self.p = None
             self.w = None
-            self.x = None
-            self.system_defined = False
-            self.state_defined = False
-            self.input = False
-            self.output = False
-            self.g_input = False
-            self.process_noise = False
-            self.measurement_noise = False
-        else:
-            if not callable(f):
-                raise TypeError("'f' should be either None or a callable function.")
-            f_argcount = f.__code__.co_argcount
-            if f_argcount == 1:
-                self.input = False
-            elif f_argcount == 2:
-                self.input = True
-            else:
-                raise ValueError(f"'f' should take 1 or 2 arguments (not counting *args and **kwargs) but it takes {f_argcount} instead.")
-            self.f = f
-            self.system_defined = True
+            self.output_allowed = False
+            self.h_input_allowed = False
+            self.observation_noise = False
 
-            # Handle n & m
-            if n is None:
-                raise TypeError("'n' is None but should be an integer if 'f' is not None.")
-            elif (m is None) and self.input:
-                raise TypeError("'m' can't be None if 'f' takes 2 arguments.")
-            elif (m is None):
-                _checks.is_int(n, "n")
-                self.n = n
-                self.m = None
+        else:
+            if not callable(h):
+                raise TypeError("'h' should be either None or a callable function.")
+            h_argcount = h.__code__.co_argcount
+            if self.input_allowed:
+                if h_argcount == 1:
+                    self.h_input_allowed = False
+                elif h_argcount == 2:
+                    self.h_input_allowed = True
+                else:
+                    raise ValueError(f"'h' should take 1 or 2 arguments (not counting *args and **kwargs) but it takes {h_argcount} instead.")
             else:
-                _checks.is_int(n, "n")
-                _checks.is_int(m, "m")
-                self.n = n
-                self.m = m
+                self.h_input_allowed = False
+                if h_argcount != 1:
+                    raise ValueError(f"'h' should take 1 argument (not counting *args and **kwargs) but it takes {h_argcount} instead.")
+            self.h = h
+            self.output_allowed = True
+        
+            # Handle p
+            if p is None:
+                raise TypeError("'p' is None but should be an integer if g is not None.")
+            else:
+                _checks.is_strict_pos_int(p, "p")
+                self.p = p
             
             # Handle v
             if v is None:
-                self.v = None
-                self.process_noise = False
+                self.observation_noise = False
+            elif not isinstance(v, _BaseNoise):
+                raise TypeError(f"'v' should be None or a noise object, but is of type {type(v)} instead.")
             else:
-                if not isinstance(v, _BaseNoise):
-                    raise TypeError(f"'v' should be a noise process from statespace.noise.processes, but is of type {type(v)}.")
-                if v.n != self.n:
-                    raise ValueError(f"'v' produces {v.n}-dimesional noise while the systems has a {self.n}-dimesional state.")
-                self.v = v
-                self.process_noise = True
+                if v.n != self.p:
+                    raise ValueError(f"'v' should generate samples of size {self.p}, but gives {v.n} instead.")
+                self.observation_noise = True
+            self.v = v
 
-            # Handle g
-            if g is None:
-                self.g = None
-                self.p = None
-                self.w = None
-                self.output = False
-                self.g_input = False
-                self.measurement_noise = False
-
+        # Handle x0
+        if x0 is None:
+            self.x = None
+            self.state_defined = False
+        else:
+            _checks.is_vec(x0, 'x0')
+            if x0.size != self.n:
+                raise ValueError(f"'x0' should have size {self.n} but has size {x0.size} instead.")
+            self.x = x0
+            self.state_defined = True
+        
+        # Check that f and h accept and return arrays of the right size
+        x_dummy = np.zeros(self.n)
+        if self.input_allowed:
+            u_dummy = np.zeros(self.m)
+            try:
+                x1_dummy = self.f(x_dummy, u_dummy)
+            except:
+                raise ValueError(f"'f' should take 1D numpy arrays of size {self.n} and {self.m} as first and second argument.")
+        else:
+            try:
+                x1_dummy = self.f(x_dummy)
+            except:
+                raise ValueError(f"'f' should take a 1D numpy array of size {self.n} as its argument.")
+        _checks.is_vec(x1_dummy, "return value of f")
+        if x1_dummy.size != self.n:
+            raise ValueError(f"'f' should return a 1D numpy of size {self.n} but returns array of size{x1_dummy.size} instead.")
+        
+        if self.output_allowed:
+            if self.h_input_allowed:
+                try:
+                    z0_dummy = self.h(x_dummy, u_dummy)
+                except:
+                    raise ValueError(f"'h' should take 1D numpy arrays of size {self.n} and {self.m} as first and second argument.")
             else:
-                if not callable(g):
-                    raise TypeError("'g' should be either None or a callable function.")
-                g_argcount = g.__code__.co_argcount
-                if self.input:
-                    if g_argcount == 1:
-                        self.g_input = False
-                    elif g_argcount == 2:
-                        self.g_input = True
-                    else:
-                        raise ValueError(f"'g' should take 1 or 2 arguments (not counting *args and **kwargs) but it takes {g_argcount} instead.")
-                else:
-                    self.g_input = False
-                    if g_argcount != 1:
-                        raise ValueError(f"'g' should take 1 argument (not counting *args and **kwargs) but it takes {g_argcount} instead.")
-                self.g = g
-                self.output = True
-            
-                # Handle p
-                if p is None:
-                    raise TypeError("'p' is None but should be an integer if g is not None.")
-                else:
-                    _checks.is_int(p, "p")
-                    self.p = p
-                
-                # Handle w
-                if w is None:
-                    self.w = None
-                    self.measurement_noise = False
-                else:
-                    if not isinstance(v, _BaseNoise):
-                        raise TypeError(f"'v' should be a noise process from statespace.noise.processes, but is of type {type(v)}.")
-                    if w.n != self.p:
-                        raise ValueError(f"'w' produces {w.n}-dimesional noise while the systems has a {self.p}-dimesional output.")
-                    self.w = w
-                    self.measurement_noise = True
-
-            # Handle x0
-            if x0 is None:
-                self.x = None
-                self.state_defined = False
-            else:
-                _checks.is_vec(x0, 'x0')
-                if x0.size != self.n:
-                    raise ValueError(f"'x0' should have size {self.n} but has size {x0.size} instead.")
-                self.x = x0
-                self.state_defined = True
-            
-            # Check that f and g accept and return arrays of the right size
-            if self.system_defined:
-                x_dummy = np.zeros(self.n)
-                if self.input:
-                    u_dummy = np.zeros(self.m)
-                    try:
-                        x1_dummy = self.f(x_dummy, u_dummy)
-                    except:
-                        raise ValueError(f"'f' should take 1D numpy arrays of size {self.n} and {self.m} as first and second argument.")
-                else:
-                    try:
-                        x1_dummy = self.f(x_dummy)
-                    except:
-                        raise ValueError(f"'f' should take a 1D numpy array of size {self.n} as its argument.")
-                _checks.is_vec(x1_dummy, "return value of f")
-                if x1_dummy.size != self.n:
-                    raise ValueError(f"'f' should return a 1D numpy of size {self.n} but returns array of size{x1_dummy.size} instead.")
-                
-                if self.output:
-                    if self.g_input:
-                        try:
-                            y0_dummy = self.g(x_dummy, u_dummy)
-                        except:
-                            raise ValueError(f"'g' should take 1D numpy arrays of size {self.n} and {self.m} as first and second argument.")
-                    else:
-                        try:
-                            y0_dummy = self.g(x_dummy)
-                        except:
-                            raise ValueError(f"'g' should take a 1D numpy array of size {self.n} as its argument.")
-                    _checks.is_vec(y0_dummy, "return value of g")
-                    if y0_dummy.size != self.p:
-                        raise ValueError(f"'g' should return a 1D numpy of size {self.p} but returns array of size{x1_dummy.size} instead.")            
+                try:
+                    z0_dummy = self.h(x_dummy)
+                except:
+                    raise ValueError(f"'h' should take a 1D numpy array of size {self.n} as its argument.")
+            _checks.is_vec(z0_dummy, "return value of h")
+            if z0_dummy.size != self.p:
+                raise ValueError(f"'h' should return a 1D numpy of size {self.p} but returns array of size{x1_dummy.size} instead.")
 
         return
     
     def get_state(self):
+        """Get the state of the system.
+                
+        ### Returns
+            - self.x: array
+
+                1D numpy array of size n.
+        """
         return self.x
     
     def set_state(self, x):
-        # Check if system is defined
-        if not self.system_defined:
-            raise RuntimeError("Tried to assign state to nonlinear system but function f is not defined.")
-        
+        """Assign a state to the system.
+                
+        ### Parameters
+            - x: array
+
+                Should be a 1D numpy array of size n.
+        """
+
         # Check and set state
         if x is None:
             self.x = None
             self.state_defined = False
         else:
-            _checks.is_vec(x, 'x')
+            _checks.is_vec(x, "x")
+            if x.shape[0] != self.n:
+                raise ValueError(f"The state space is of dimension {self.n}, so 'x' should have {self.n} element(s), but is of shape {x.shape} instead.")
             self.x = x
             self.state_defined = True
         return
 
 class DiscreteNonlinearSystem(_BaseNonlinearSystem):
+    """Discrete nonlinear dynamical system.
+    
+    Implementation of a dynamical system obeying the following 
+    equations: 
+
+        x_k = f(x_{k-1}, u_k) + w_k
+        z_k = h(x_k, u_k) + v_k
+
+    This system can be simulated. 
+
+    ### Parameters
+    - f: callable
+
+        Function representing the state-transition model. 
+        Should take one or two arguments, being the state and 
+        possibly an input. Should return an updated state 
+        of size n.
+    
+    - n: int
+
+        Dimension of the state space.
+
+    - m: None or int (Optional)
+
+        Size of the input vectors.
+    
+    - w: None or noise object (Optional)
+
+        Process noise generating samples of size n.
+    
+    - h: None or callable (Optional)
+
+        Function representing the observation model. 
+        Should take one or two arguments, being the state and 
+        possibly an input. Should return an observation 
+        of size p.
+    
+    - p: None or int (Optional)
+
+        Size of the observation vectors.
+    
+    - v: None or noise object (Optional)
+    
+        Observation noise generating samples of size p.
+
+    - x0: None or array (Optional)
+
+        Vector (n, ) giving initial state of the system. 
+        Default is None.
+    
+    ### Attributes
+    - state_defined: bool
+
+        Whether the system has an (initial) state.
+
+    - input_allowed: bool
+
+        Whether the system takes control inputs.
+    
+    - process_noise: bool
+
+        Whether process noise is added to the system.
+
+    - output_allowed: bool
+
+        Whether the system returns observations.
+
+    - h_input_allowed: bool
+
+        Whether h accepts an input vector.
+
+    - observation_noise: bool
+
+        Whether observation noise is added to the system.
+    """
+    
     def __str__(self):
-        res = "DiscreteNonlinearSystem:\n"
-        if self.system_defined:
-            res = res + "x_k+1 = f(x_k"
-            if self.input:
+        res = "DiscreteNonlinearSystem:\nx_k = f(x_k-1"
+        if self.input_allowed:
+            res = res + ", u_k"
+        res = res + ")"
+        if self.process_noise:
+            res = res + " + w_k"
+
+        if self.output_allowed:
+            res = res + "\ny_k = h(x_k"
+            if self.g_input_allowed:
                 res = res + ", u_k"
             res = res + ")"
-
-            if self.output:
-                res = res + "\ny_k = g(x_k"
-                if self.g_input:
-                    res = res + ", u_k"
-                res = res + ")"
-            
-            if self.state_defined:
-                res = res + "\nx = " + str(self.x)
-
-        else:
-            res = res + "    Not defined"
-
+            if self.observation_noise:
+                res = res + " + v_k"
+        
+        if self.state_defined:
+            res = res + "\nx = \n" + str(self.x.reshape((-1, 1)))
         return res
     
     def run(self, u=None, k=1, update_state=True, last_state=False):

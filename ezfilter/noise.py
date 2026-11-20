@@ -3,8 +3,15 @@ import numpy as np
 from . import _checks
 
 class _BaseNoise():
-    """A base class to enable type checking for noise in general."""
-    def __init__(self):
+    """A base class to enable type checking for noise in general.
+    All noise has samples of a specified size n and optionally gets 
+    a specified seed. All child classes should provide a method 
+    named 'sample'.
+    """
+
+    def __init__(self, n=1):
+        _checks.is_strict_pos_int(n, "n")
+        self.n = n
         return
 
 class StationaryGaussianWhiteNoise(_BaseNoise):
@@ -41,13 +48,13 @@ class StationaryGaussianWhiteNoise(_BaseNoise):
     """
 
     def __init__(self, n=1, mu=0, cov=1, seed=None):
+        # _BaseNoise to assign sample array size
+        super().__init__(n=n)
+
         # Input checking
         if not(seed is None):
             _checks.is_int(seed, "seed")
         self.seed = seed
-        
-        _checks.is_strict_pos_int(n, "n")
-        self.n = n
 
         if self.n == 1:
             _checks.is_num(mu, "mu")
