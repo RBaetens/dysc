@@ -1,3 +1,3 @@
 from .dynamical_systems import DiscreteLinearSystem, DiscreteNonlinearSystem, ContinuousLinearSystem, ContinuousNonlinearSystem
-from .noise import StationaryGaussianWhiteNoise
+from .noise import StationaryGaussianWhiteNoise, StationaryUniformWhiteNoise, ShotNoise
 from .kalman import ExtendedKalmanFilter, RelaxedExtendedKalmanFilter
