@@ -1,2 +1,2 @@
-# ezfilter
-Python package offering a variety of filters for state estimation of dynamical systems.
+# dysc
+Python package offering a variety of tools for analysis and control of dynamical systems.

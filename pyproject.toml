@@ -3,9 +3,9 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ezfilter"
+name = "dysc"
 version = "0.0.1"
-description = "A variety of filters for state estimation of dynamical systems."
+description = "A variety of tools for analysis and control of dynamical systems."
 readme = "README.md"
 requires-python = ">=3.9"
 authors = [
@@ -23,4 +23,4 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["ezfilter*"]
+include = ["dysc*"]
