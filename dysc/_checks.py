@@ -56,6 +56,24 @@ def is_square_mat(mat, name):
         raise ValueError(f"'{name}' should be square, but is of shape {mat.shape} instead.")
     return
 
+def is_square_mat_n(mat, n, name):
+    is_square_mat(mat, name)
+    if mat.shape[0] != n:
+        raise ValueError(f"'{name}' should be of shape ({n}, {n}), but is of shape {mat.shape} instead.")
+    return
+
+def is_cov_mat(mat, name):
+    is_square_mat(mat, name)
+    if not np.all(np.linalg.eigvals(mat) >= 0):
+        raise ValueError(f"'{name}' should be positive semi-definite.")
+    return
+
+def is_cov_mat_n(mat, n, name):
+    is_square_mat_n(mat, n, name)
+    if not np.all(np.linalg.eigvals(mat) >= 0):
+        raise ValueError(f"'{name}' should be positive semi-definite.")
+    return
+
 def is_vec(vec, name):
     if not isinstance(vec, np.ndarray):
         raise TypeError(f"'{name}' should be of type numpy.ndarray, but is of type {type(vec)} instead.")
@@ -63,6 +81,12 @@ def is_vec(vec, name):
         raise ValueError(f"'{name}' should be 1-dimensional, but is of shape {vec.shape} instead.")
     if not isinstance(vec[0], np.number):
         raise TypeError(f"Elements of '{name}' should be numerical numpy scalars, but are of type {type(vec[0])} instead.")
+    return
+
+def is_vec_n(vec, n, name):
+    is_vec(vec, name)
+    if vec.size != n:
+        raise ValueError(f"'{name}' should be of size {n}, but is of size {vec.size} instead.")
     return
 
 # Arrays of matrices and vectors

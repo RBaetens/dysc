@@ -21,14 +21,58 @@ def _uarr2ut(uarr, T):
     return ut
 
 
+###############################
+# MOST FUNDAMENTAL BASE CLASS #
+###############################
+
+class _BaseSystem():
+    """Most fundamental base class for dynamical systems.
+    Provides the get_state() and set_state() methods.
+    """
+
+    def __init__(self):
+        return
+
+    def get_state(self):
+        """Get the state of the system.
+        
+        ### Returns
+            - self.x: array
+
+                1D numpy array of size n.
+        """
+        return self.x
+
+    def set_state(self, x):
+        """Assign a state to the system.
+        
+        ### Parameters
+            - x: array
+
+                Should be a 1D numpy array of size n.
+        """
+
+        # Check and set state
+        if x is None:
+            self.x = None
+            self.state_defined = False
+        else:
+            _checks.is_vec_n(x, self.n, "x")
+            self.x = x
+            self.state_defined = True
+        return
+    
+
 ##################
 # LINEAR SYSTEMS #
 ##################
 
-class _BaseLinearSystem():
+class _BaseLinearSystem(_BaseSystem):
     """Base class for linear (continuous and discrete) systems."""
 
     def __init__(self, F, B=None, w=None, H=None, D=None, v=None, x0=None):
+        super().__init__()
+
         # Handle F
         _checks.is_square_mat(F, "F")
         self.F = F
@@ -122,37 +166,6 @@ class _BaseLinearSystem():
 
         return
     
-    def get_state(self):
-        """Get the state of the system.
-        
-        ### Returns
-            - self.x: array
-
-                1D numpy array of size n.
-        """
-        return self.x
-    
-    def set_state(self, x):
-        """Assign a state to the system.
-        
-        ### Parameters
-            - x: array
-
-                Should be a 1D numpy array of size n.
-        """
-
-        # Check and set state
-        if x is None:
-            self.x = None
-            self.state_defined = False
-        else:
-            _checks.is_vec(x, 'x')
-            if x.shape[0] != self.n:
-                raise ValueError(f"'F' is a {self.n}x{self.n} matrix, so 'x' should have {self.n} element(s), but is of shape {x.shape} instead.")
-            self.x = x
-            self.state_defined = True
-        return
-
 class DiscreteLinearSystem(_BaseLinearSystem):
     """Discrete linear dynamical system.
     
@@ -649,10 +662,12 @@ class ContinuousLinearSystem(_BaseLinearSystem):
 # NONLINEAR SYSTEMS #
 #####################
 
-class _BaseNonlinearSystem():
+class _BaseNonlinearSystem(_BaseSystem):
     """Base class for nonlinear (continuous and discrete) systems."""
 
     def __init__(self, f, n, m=None, w=None, h=None, p=None, v=None, x0=None):
+        super().__init__()
+
         # Handle f
         if not callable(f):
             raise TypeError("'f' should be a callable function.")
@@ -779,37 +794,6 @@ class _BaseNonlinearSystem():
 
         return
     
-    def get_state(self):
-        """Get the state of the system.
-                
-        ### Returns
-            - self.x: array
-
-                1D numpy array of size n.
-        """
-        return self.x
-    
-    def set_state(self, x):
-        """Assign a state to the system.
-                
-        ### Parameters
-            - x: array
-
-                Should be a 1D numpy array of size n.
-        """
-
-        # Check and set state
-        if x is None:
-            self.x = None
-            self.state_defined = False
-        else:
-            _checks.is_vec(x, "x")
-            if x.shape[0] != self.n:
-                raise ValueError(f"The state space is of dimension {self.n}, so 'x' should have {self.n} element(s), but is of shape {x.shape} instead.")
-            self.x = x
-            self.state_defined = True
-        return
-
 class DiscreteNonlinearSystem(_BaseNonlinearSystem):
     """Discrete nonlinear dynamical system.
     

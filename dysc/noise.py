@@ -93,16 +93,9 @@ class StationaryGaussianWhiteNoise(_BaseRngNoise):
             self.mu = mu
             self.cov = cov
         else:
-            _checks.is_vec(mu, "mu")
-            if mu.size != self.n:
-                raise ValueError(f"'mu' should have size {self.n} but has size {mu.size} instead.")
+            _checks.is_vec_n(mu, self.n, "mu")
+            _checks.is_cov_mat_n(cov, self.n, "cov")
             self.mu = mu
-
-            _checks.is_square_mat(cov, "cov")
-            if cov.shape[0] != self.n:
-                raise ValueError(f"'cov' should have shape ({self.n}, {self.n}) but has shape {cov.shape} instead.")
-            if not np.all(np.linalg.eigvals(cov) >= 0):
-                raise ValueError(f"'cov' should be positive semi-definite.")
             self.cov = cov
 
         return
@@ -185,13 +178,8 @@ class StationaryUniformWhiteNoise(_BaseRngNoise):
             self.low = low
             self.high = high
         else:
-            _checks.is_vec(low, "low")
-            if low.size != self.n:
-                raise ValueError(f"'low' should have size {self.n} but has size {low.size} instead.")
-
-            _checks.is_vec(high, "high")
-            if high.size != self.n:
-                raise ValueError(f"'high' should have size {self.n} but has size {high.size} instead.")
+            _checks.is_vec_n(low, self.n, "low")
+            _checks.is_vec_n(high, self.n, "high")
 
             for i in np.arange(self.n):
                 if low[i] >= high[i]:
@@ -355,12 +343,12 @@ class ShotNoise(_BaseRngNoise):
 
         return samples
 
-class Disturbance(_BaseNoise):
-    """Apply disturbances the same way you apply noise.
-    To be implemented...
-    """
+# class Disturbance(_BaseNoise):
+#     """Apply disturbances the same way you apply noise.
+#     To be implemented...
+#     """
 
-    def __init__(self, n=1):
-        # _BaseNoise
-        super().__init__(n=n)
-        return
+#     def __init__(self, n=1):
+#         # _BaseNoise
+#         super().__init__(n=n)
+#         return
