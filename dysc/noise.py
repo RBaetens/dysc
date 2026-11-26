@@ -1,17 +1,22 @@
 import numpy as np
+from sklearn.neighbors import NearestNeighbors
 
 from . import _checks
 
 class _BaseNoise():
     """A base class to enable type checking for noise in general.
-    All noise has samples of a specified size n and optionally gets 
-    a specified seed. All child classes should provide a method 
-    named 'sample'.
+    All noise has samples of a specified size n and the attribute 
+    is_state_dependent is set to False by default. All child 
+    classes should provide a method named sample. The sampling 
+    method should take only one argument if is_state_dependent is 
+    False, namely the number of samples k. If is_state_dependent is 
+    True, it should take the state(s) as a second argument.
     """
 
     def __init__(self, n=1):
         _checks.is_strict_pos_int(n, "n")
         self.n = n
+        self.is_state_dependent = False
         return
 
 class _BaseRngNoise(_BaseNoise):
@@ -342,6 +347,170 @@ class ShotNoise(_BaseRngNoise):
         samples = samples_base + mask*samples_shots
 
         return samples
+
+class StateDependentGaussianWhiteNoise(_BaseRngNoise):
+    """Gaussian white noise process where the expected value and
+    covariance depend on the state x.
+
+    This process can be sampled to generate sequences of noise for 
+    simulations. 
+
+    ### Parameters
+    - n: int
+    
+        Number of components of each noise sample. Each sample is a 
+        a 1D array of size n.
+
+    - mu: array or callable
+
+        Expected value or bias of the noise either as an array 
+        (if only covariance is state-dependent) or as a function of 
+        the state. If as a function: should return a numerical 
+        scalar or a 1D array of size n of numerical scalars. 
+
+    - cov: callable
+
+        Autocovariance of the noise as a function of the state. 
+        Should be a strictly positive scalar for n=1 or a square, 
+        positive definite matrix for n>1.
+
+    - seed: None or int (Optional)
+
+        Seed passed to random number generator. Default is None
+    
+    ### Attributes
+    - rng: numpy.random.default_rng(seed=seed)
+
+        Random number generator used to draw samples.
+    """
+
+    def __init__(self, n, mu, cov, seed=None):
+        super().__init__(n=n, seed=seed)
+        self.is_state_dependent = True
+
+        # Check mu and cov
+        if isinstance(mu, np.array):
+            _checks.is_vec_n(mu, self.n, "mu")
+        elif not (isinstance(mu, callable)):
+            raise TypeError(f"mu should be an array or a callable taking the state as an argument, but is of type {type(mu)} instead.")
+        dummy_input = np.zeros(self.n)
+        try:
+            dummy_res = mu(dummy_input)
+        except:
+            raise ValueError(f"mu should accept arrays of shape ({self.n},) as the only input.")
+        _checks.is_vec_n(dummy_res, self.n, "The ouput of mu")
+
+        if not (isinstance(cov, callable)):
+            raise TypeError(f"cov should be a callable taking the state as an argument, but is of type {type(cov)} instead.")
+        try:
+            dummy_res = cov(dummy_input)
+        except:
+            raise ValueError(f"cov should accept arrays of shape ({self.n},) as the only input.")
+        _checks.is_cov_mat_n(dummy_res, self.n, "The ouput of cov")
+
+        return
+
+    def sample(self, x, k=1):
+        """Generate k samples of the noise process.
+        
+        ### Parameters
+        - x: array
+
+            State(s) for which the samples are to be drawn. Should
+            be of shape (n,) if k=1, else of shape (n, k)
+
+        - k: int (Optional)
+
+            Amount of samples to generate. Default is 1.
+        
+        ### Returns
+        - samples: array
+
+            Numpy array of floats of shape (n, k).
+        """
+
+        # Check input
+        _checks.is_strict_pos_int(k, "k")
+        if k == 1:
+            _checks.is_vec_n(x, self.n, "x")
+        else:
+            _checks.is_mat(x, "x")
+            if x.shape != (self.n, k):
+                raise ValueError(f"x should be of shape {(self.n, k)}, but is of shape {x.shape} instead.")
+
+        # Generate noise
+        if self.n == 1:
+            if k == 1:
+                samples = self.rng.standard_normal(size=k) * np.sqrt(self.cov(x)) + self.mu(x)
+                samples = samples.reshape((1, ))
+            else:
+                samples = np.zeros_like(x)
+                for i in np.arange(k):
+                    samples[:, i] = self.rng.standard_normal(size=k) * np.sqrt(self.cov(x[:, i])) + self.mu(x[:, i])
+        else:
+            if k == 1:
+                samples = self.rng.multivariate_normal(self.mu(x), self.cov(x), size=k)
+                samples = samples.squeeze()
+            else:
+                samples = np.zeros_like(x)
+                for i in np.arange(k):
+                    samples[:, i] = self.rng.multivariate_normal(self.mu(x[:, i]), self.cov(x[:, i]), size=k).squeeze()
+
+        return samples
+
+class KnnErrors():
+    """Provides an object to store errors made by regressors, 
+    and associated methods to efficiently retrieve local means 
+    and covariances of the errors. Relies on a KNN approach in 
+    the space of the regression targets, using sklearn.NearestNeighbors 
+    under the hood.
+
+    ### Parameters:
+    - k: int (Optional)
+
+        The amount of neighbors to use in mean and covariance 
+        calculations. Should be sufficiently high for accurate 
+        results, should be higher for higher dimensions of the 
+        regression targets. Default is 100.
+
+    - reduce: bool (Optional)
+
+        If False, the NearestNeighbors object containing the 
+        errors is used to calculate the mean and covariance 
+        every time get_mu or get_cov is called. 
+        If True, a second, smaller NearestNeighbors object is 
+        created that contains pre-computed means and covariances.
+        Setting this to True significantly increases fitting time, 
+        but also signififcantly reduces evaluation time of get_mu 
+        and get_cov.
+    """
+
+    def __init__(self, k=100, reduce=True):
+        _checks.is_strict_pos_int(k, "k")
+        self.k = k
+
+        _checks.is_bool(reduce, "reduce")
+        self.reduce = reduce
+
+        self._is_fit = False
+
+        return
+
+    def fit(self, x, pred):
+        # input checking ...
+        errors = pred - x
+        self.nn_errors = NearestNeighbors(n_neighbors=self.k)
+        self.nn_errors.fit(errors)
+        self.is_fit = True
+        # reduction ...
+        return
+
+    def get_mu(self, x):
+        return
+
+    def get_cov(self, x):
+        return
+
 
 # class Disturbance(_BaseNoise):
 #     """Apply disturbances the same way you apply noise.
