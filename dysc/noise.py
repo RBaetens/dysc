@@ -492,7 +492,7 @@ class KnnErrors():
         _checks.is_bool(reduce, "reduce")
         self.reduce = reduce
 
-        self._is_fit = False
+        self.is_fit = False
 
         return
 

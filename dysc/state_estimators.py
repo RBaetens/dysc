@@ -5,6 +5,18 @@ from . import _checks
 from .dynamical_systems import _BaseLinearSystem, DiscreteLinearSystem, ContinuousLinearSystem, _BaseNonlinearSystem, DiscreteNonlinearSystem, ContinuousNonlinearSystem
 
 
+####################
+# HELPER FUNCTIONS #
+####################
+
+def _truncate_state(x, low, high):
+    """To handle periodic variables in the state."""
+    return
+
+def _untruncate_state(x, low, high):
+    """To handle periodic variables in the state."""
+    return
+
 ###############################
 # MOST FUNDAMENTAL BASE CLASS #
 ###############################
@@ -12,10 +24,10 @@ from .dynamical_systems import _BaseLinearSystem, DiscreteLinearSystem, Continuo
 class _BaseKalmanFilter():
     """Base class for all Kalman filters. Every Kalman
     filter has an estimate for the state with an 
-    associated error covariance
+    associated error covariance.
     """
 
-    def __init__(self, xhat0=None, P0=None):
+    def __init__(self, xhat0=None, P0=None, periodic_variables=None):
         if xhat0 is None:
             self.xhat = None
             self.xhat0 = None
@@ -36,6 +48,32 @@ class _BaseKalmanFilter():
             self.P0 = P0
             self.P_defined = True
 
+        if periodic_variables is None:
+            self._low = None
+            self._high = None
+            self.is_periodic = False
+        else:
+            self._low = np.ones(self.n)*(-np.inf)
+            self._high = np.ones(self.n)*(np.inf)
+            self.is_periodic = True
+            
+            if not isinstance(periodic_variables, dict):
+                raise TypeError(f"periodic_variables should be of type dict, but is of type {type(periodic_variables)} instead.")
+
+            for key in periodic_variables.keys():
+                _checks.is_strict_pos_int(key, "The keys of periodic_variables")
+                if key >= self.n:
+                    raise TypeError(f"The keys of periodic_variables should be indices for the state array, but found {key} among them.")
+                val = periodic_variables[key]
+                _checks.is_arr_like_size(val, "The values of periodic_variables", 2)
+                _checks.is_num(val[0], "The boundaries of the intervals in periodic_variables")
+                _checks.is_num(val[1], "The boundaries of the intervals in periodic_variables")
+                if val[0] >= val[1]:
+                    raise ValueError(f"The right sides of the boundaries should be greater than the left sides, but found {val}.")
+
+                self._low[key] = val[0]
+                self._high[key] = val[1]
+            
         return
 
     def reset(self):
@@ -50,11 +88,23 @@ class _BaseKalmanFilter():
         return
 
     def get_xhat(self):
+        """Getter for the current estimate of the state.
+
+        ### Returns:
+        xhat: array
+
+            Current estimate of the state.
+        """
         return self.xhat
     
     def set_xhat0(self, xhat0):
         """Set a value for the initial estimate of the state. 
         This also resets the xhat to this value.
+
+        ### Parameters:
+        - xhat0: array
+
+            Initial estimate of the state before any observations.
         """
 
         if xhat0 is None:
@@ -70,11 +120,23 @@ class _BaseKalmanFilter():
         return
 
     def get_P(self):
+        """Getter for the current estimated error covariance matrix.
+        
+        ### Returns:
+        - P: array
+        
+            Current estimate of the error covariance matrix."""
         return self.P
     
     def set_P0(self, P0):
         """Set a value for the initial estimate of the error covariance. 
         This also resets the P to this value.
+
+        ### Parameters:
+        - P0: array
+
+            Initial estimate of the error covariance matrix before 
+            any observations.
         """
 
         if P0 is None:
@@ -97,7 +159,7 @@ class _BaseKalmanFilter():
 class _BaseRegularKalmanFilter(_BaseKalmanFilter):
     """Base class for regular (linear) Kalman filters."""
 
-    def __init__(self, system, xhat0=None, P0=None):
+    def __init__(self, system, xhat0=None, P0=None, periodic_variables=None):
         # Check system and assign derived attributes
         if not isinstance(system, _BaseLinearSystem):
             raise TypeError(f"'system' should be a linear system, but is of type {type(system)} instead.")
@@ -132,7 +194,7 @@ class _BaseRegularKalmanFilter(_BaseKalmanFilter):
             self.R = None
 
         # Initial estimates
-        super().__init__(xhat0=xhat0, P0=P0)
+        super().__init__(xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
 
         return
 
@@ -155,6 +217,15 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
     - P0: None or array (Optional)
 
         Initial estimate for the error covariance.
+    
+    - periodic_variables: None or dict (Optional)
+
+        If not None, the filter assumes some variables are 
+        periodic. The dictionary should have indices of the 
+        state as keys, specifying which variables are periodic. 
+        The values are the interval (array_like of size 2) 
+        specifying the domain to which the variables are 
+        constrained. Default is None.
     
     ### Attributes
     - xhat: None or array
@@ -180,7 +251,13 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
         
         - u: None or array (Optional)
 
-            The corresponding input. Default is None. 
+            The corresponding input. Default is None.
+
+        ### Returns
+        - res: tuple
+
+            (xhat, P), updated state estimate and corresponding 
+            error covariance estimate. 
         """
 
         # Check if filter is initialized
@@ -230,7 +307,68 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
         return (self.xhat, self.P)
 
     def update_arr(self, z, u=None):
-        return
+        """Execute a number of predict and update steps for the filter.
+        Updates xhat and P.
+
+        ### Parameters
+        - z: array
+
+            The newest measurements. Should be of shape (p, k), 
+            with k the amount of observations.
+        
+        - u: None or array (Optional)
+
+            The corresponding input, if applicable. Should be of 
+            shape (m, k), with k the amount of observations. 
+            Default is None. 
+        
+        ### Returns
+        - res: tuple
+
+            (xhat, P), sequence of estimated states and corresponding 
+            error covariance matrix estimates. Of shapes (n, k) and 
+            (n, n, k).
+        """
+
+        # Check if filter is initialized
+        if not(self.P_defined):
+            raise RuntimeError("Tried to update filter but error covariance P is not defined. You can set this using set_P0() or during initialization of the filter.")
+        if not(self.xhat_defined):
+            raise RuntimeError("Tried to update filter but state estimate xhat is not defined. You can set this using set_xhat0() or during initialization of the filter.")
+        
+        # Input checking
+        _checks.is_mat(z, "z")
+        if z.shape[0] != self.p:
+            raise ValueError(f"z should have size {self.p} along axis 0, but is of shape {z.shape} instead.")
+
+        if u is None:
+            update_with_input = False
+        elif not(self.input_allowed):
+            raise RuntimeError("The filter does not accept input.")
+        else:
+            _checks.is_mat(u, "u")
+            if u.shape[0] != self.m:
+                raise ValueError(f"u should have size {self.m} along axis 0, but is of shape {u.shape} instead.")
+            update_with_input = True
+
+            if z.shape[1] != u.shape[1]:
+                raise ValueError(f"z, and u should have the same size along axis 1, but are of shapes {z.shape} and {u.shape} respectively.")
+
+        xhat = np.zeros((self.n, z.shape[1]))
+        P = np.zeros((self.n, self.n, z.shape[1]))
+
+        if update_with_input:
+            for i in np.arange(z.shape[1]):
+                res_upd_i = self.update(z[:, i], u=u[:, i])
+                xhat[:, i] = res_upd_i[0]
+                P[:, :, i] = res_upd_i[1]
+        else:
+            for i in np.arange(z.shape[1]):
+                res_upd_i = self.update(z[:, i])
+                xhat[:, i] = res_upd_i[0]
+                P[:, :, i] = res_upd_i[1]
+
+        return (xhat, P)
 
 
 #####################
