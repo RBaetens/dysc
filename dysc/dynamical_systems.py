@@ -1250,7 +1250,7 @@ class ContinuousNonlinearSystem(_BaseNonlinearSystem):
             if self.process_noise:
                 w = self.w.sample(k=num)
                 def f_ivp(t, x):
-                    wt = w[:, np.argmax(t_eval > t)].reshape((-1, 1))
+                    wt = w[:, np.argmax(t_eval > t)]
                     return (self.f(x) + wt)
             else:
                 def f_ivp(t, x):
