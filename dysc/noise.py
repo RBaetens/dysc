@@ -1,6 +1,4 @@
 import numpy as np
-from sklearn.base import BaseEstimator
-from sklearn.neighbors import NearestNeighbors
 
 from . import _checks
 
@@ -458,94 +456,6 @@ class StateDependentGaussianWhiteNoise(_BaseRngNoise):
                     samples[:, i] = self.rng.multivariate_normal(self.mu(x[:, i]), self.cov(x[:, i]), size=k).squeeze()
 
         return samples
-
-class KnnErrors(BaseEstimator):
-    """Provides an object to store errors made by regressors, 
-    and associated methods to efficiently retrieve local means 
-    and covariances of the errors. Relies on a KNN approach in 
-    the space of the regression targets, using sklearn.NearestNeighbors 
-    under the hood.
-
-    ### Parameters:
-    - k: int (Optional)
-
-        The amount of neighbors to use in mean and covariance 
-        calculations. Should be sufficiently high for accurate 
-        results, should be higher for higher dimensions of the 
-        regression targets. Default is 100.
-
-    - reduce: bool (Optional)
-
-        If False, the NearestNeighbors object containing the 
-        errors is used to calculate the mean and covariance 
-        every time get_mu or get_cov is called. 
-        If True, a second, smaller NearestNeighbors object is 
-        created that contains pre-computed means and covariances.
-        Setting this to True significantly increases fitting time, 
-        but also signififcantly reduces evaluation time of get_mu 
-        and get_cov.
-    """
-
-    def __init__(self, k=100, reduce=True):
-        _checks.is_strict_pos_int(k, "k")
-        self.k = k
-
-        _checks.is_bool(reduce, "reduce")
-        self.reduce = reduce
-
-        self.is_fitted_ = False
-
-        return
-
-    def fit(self, x, pred):
-        # Input checking
-        _checks.is_mat(x, "x")
-        _checks.is_mat(pred, "pred")
-        if x.shape != pred.shape:
-            raise ValueError(f"x and pred should have the same shape, but are of shape {x.shape} and {pred.shape}, respectively.")
-
-        # Initializing
-        self.npts, self.n = x.shape
-        errors = pred - x
-        self.errors = errors
-        self.states = x
-        self.nn_states = NearestNeighbors(n_neighbors=self.k)
-        self.nn_states.fit(x)
-        self.is_fitted_ = True
-
-        # Reduction
-        if self.reduce:
-            # Number of points in reduced NearestNeighbours object
-            self.npts_reduced = np.floor(self.npts/self.k).astype(int)
-
-            # Calculate average distance of the k nearest neighbours of each point
-            distances, idxs = self.nn_states(self.states)
-            avg_distance_per_sample = np.mean(distances, axis=1)
-            avg_distance_global = np.mean(avg_distance_per_sample)
-
-            # Sample npts_reduced points, likelihood of sampling a point is inversely proportional to its average distance
-        else:
-            pass
-
-        return
-
-    def predict(self, x):
-        if not self.is_fitted_:
-            raise RuntimeError("KnnErrors is not fitted yet. Call fit before calling predict.")
-
-        _checks.is_mat(x, "x")
-        if x.shape[1] != self.n:
-            raise ValueError(f"x should have {self.n} features/columns but is of shape {x.shape} instead.")
-        
-        if self.reduce:
-            pass
-        else:
-            nearest_idxs = self.nn_states.kneighbors(x.reshape((1, -1)), return_distance=False)
-            nearest_errors = self.errors[nearest_idxs[0]]
-            bias_local = np.mean(nearest_errors, axis=0)
-            cov_local = np.cov(nearest_errors, rowvar=False)
-
-        return bias_local, cov_local
 
 
 # class Disturbance(_BaseNoise):
