@@ -388,24 +388,31 @@ class StateDependentGaussianWhiteNoise(_BaseRngNoise):
         self.is_state_dependent = True
 
         # Check mu and cov
-        if isinstance(mu, np.array):
+        if isinstance(mu, np.ndarray):
             _checks.is_vec_n(mu, self.n, "mu")
-        elif not (isinstance(mu, callable)):
+            self.mu_constant = True
+        elif not callable(mu):
             raise TypeError(f"mu should be an array or a callable taking the state as an argument, but is of type {type(mu)} instead.")
-        dummy_input = np.zeros(self.n)
-        try:
-            dummy_res = mu(dummy_input)
-        except:
-            raise ValueError(f"mu should accept arrays of shape ({self.n},) as the only input.")
-        _checks.is_vec_n(dummy_res, self.n, "The ouput of mu")
+        else:
+            dummy_input = np.zeros(self.n)
+            try:
+                dummy_res = mu(dummy_input)
+            except:
+                raise ValueError(f"mu should accept arrays of shape ({self.n},) as the only input.")
+            _checks.is_vec_n(dummy_res, self.n, "The ouput of mu")
+            self.mu_constant = False
 
-        if not (isinstance(cov, callable)):
+        if not callable(cov):
             raise TypeError(f"cov should be a callable taking the state as an argument, but is of type {type(cov)} instead.")
         try:
+            dummy_input = np.zeros(self.n)
             dummy_res = cov(dummy_input)
         except:
             raise ValueError(f"cov should accept arrays of shape ({self.n},) as the only input.")
         _checks.is_cov_mat_n(dummy_res, self.n, "The ouput of cov")
+
+        self.mu = mu
+        self.cov = cov
 
         return
 
@@ -440,30 +447,33 @@ class StateDependentGaussianWhiteNoise(_BaseRngNoise):
         # Generate noise
         if self.n == 1:
             if k == 1:
-                samples = self.rng.standard_normal(size=k) * np.sqrt(self.cov(x)) + self.mu(x)
+                if self.mu_constant:
+                    samples = self.rng.standard_normal() * np.sqrt(self.cov(x)) + self.mu
+                else:
+                    samples = self.rng.standard_normal() * np.sqrt(self.cov(x)) + self.mu(x)
                 samples = samples.reshape((1, ))
             else:
                 samples = np.zeros_like(x)
-                for i in np.arange(k):
-                    samples[:, i] = self.rng.standard_normal(size=k) * np.sqrt(self.cov(x[:, i])) + self.mu(x[:, i])
+                if self.mu_constant:
+                    for i in np.arange(k):
+                        samples[:, i] = self.rng.standard_normal() * np.sqrt(self.cov(x[:, i])) + self.mu
+                else:
+                    for i in np.arange(k):
+                        samples[:, i] = self.rng.standard_normal() * np.sqrt(self.cov(x[:, i])) + self.mu(x[:, i])
         else:
             if k == 1:
-                samples = self.rng.multivariate_normal(self.mu(x), self.cov(x), size=k)
+                if self.mu_constant:
+                    samples = self.rng.multivariate_normal(self.mu, self.cov(x))
+                else:
+                    samples = self.rng.multivariate_normal(self.mu(x), self.cov(x))
                 samples = samples.squeeze()
             else:
                 samples = np.zeros_like(x)
-                for i in np.arange(k):
-                    samples[:, i] = self.rng.multivariate_normal(self.mu(x[:, i]), self.cov(x[:, i]), size=k).squeeze()
+                if self.mu_constant:
+                    for i in np.arange(k):
+                        samples[:, i] = self.rng.multivariate_normal(self.mu, self.cov(x[:, i])).squeeze()
+                else:
+                    for i in np.arange(k):
+                        samples[:, i] = self.rng.multivariate_normal(self.mu(x[:, i]), self.cov(x[:, i])).squeeze()
 
         return samples
-
-
-# class Disturbance(_BaseNoise):
-#     """Apply disturbances the same way you apply noise.
-#     To be implemented...
-#     """
-
-#     def __init__(self, n=1):
-#         # _BaseNoise
-#         super().__init__(n=n)
-#         return

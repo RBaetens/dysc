@@ -338,19 +338,19 @@ class KnnErrors(BaseEstimator):
             mu = np.zeros(self.n)
             def cov(x):
                 _, cov_local = self.predict(x.reshape((1, -1)))
-                return cov_local
+                return cov_local[0]
         elif bias == "exact":
             def mu(x):
                 mu_local, _ = self.predict(x.reshape((1, -1)))
-                return mu_local
+                return mu_local[0]
             def cov(x):
                 _, cov_local = self.predict(x.reshape((1, -1)))
-                return cov_local
+                return cov_local[0]
         else:
             mu = np.zeros(self.n)
             def cov(x):
                 bias_local, cov_local = self.predict(x.reshape((1, -1)))
-                return (cov_local + np.diag(bias_local**2))
+                return (cov_local[0] + np.diag(bias_local[0]**2))
 
         noise_process = StateDependentGaussianWhiteNoise(self.n, mu, cov, seed=noise_seed)
 

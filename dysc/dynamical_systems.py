@@ -117,14 +117,13 @@ class _BaseLinearSystem(_BaseSystem):
             self.output_allowed = True
 
             # Handle D
-            if self.input_allowed:
-                if D is None:
-                    self.D = None
-                    self.D_defined = False
-                else:
-                    _checks.is_mat(D, "D")
-                    self.D = D
-                    self.D_defined = True
+            if self.input_allowed and not (D is None):
+                _checks.is_mat(D, "D")
+                self.D = D
+                self.D_defined = True
+            else:
+                self.D = None
+                self.D_defined = False
 
             # Handle v
             if v is None:
@@ -172,7 +171,7 @@ class DiscreteLinearSystem(_BaseLinearSystem):
     Implementation of a dynamical system obeying the following 
     equations: 
 
-        x_k = F x_{k-1} + B u_k + w_k
+        x_k = F x_k-1 + B u_k-1 + w_k-1
         z_k = H x_k + D u_k + v_k
 
     This system can be simulated. 
@@ -329,7 +328,10 @@ class DiscreteLinearSystem(_BaseLinearSystem):
         if k == 1:
             # Next state
             if self.process_noise:
-                w0 = self.w.sample().reshape((-1, 1))
+                if self.w.is_state_dependent:
+                    w0 = self.w.sample(self.x).reshape((-1, 1))
+                else:
+                    w0 = self.w.sample().reshape((-1, 1))
             else:
                 w0 = np.zeros((self.n, 1))
 
@@ -341,8 +343,12 @@ class DiscreteLinearSystem(_BaseLinearSystem):
             # Next output
             if self.output_allowed:
                 if self.observation_noise:
-                    v0 = self.v.sample().reshape((-1, 1))
-                    v1 = self.v.sample().reshape((-1, 1))
+                    if self.v.is_state_dependent:
+                        v0 = self.v.sample(self.x).reshape((-1, 1))
+                        v1 = self.v.sample(x1.flatten()).reshape((-1, 1))
+                    else:
+                        v0 = self.v.sample().reshape((-1, 1))
+                        v1 = self.v.sample().reshape((-1, 1))
                 else:
                     v0 = np.zeros((self.p, 1))
                     v1 = np.zeros((self.p, 1))
@@ -373,26 +379,45 @@ class DiscreteLinearSystem(_BaseLinearSystem):
             x = np.zeros((self.n, k))
 
             if self.process_noise:
-                w = self.w.sample(k=k)
+                if not self.w.is_state_dependent:
+                    w = self.w.sample(k=k)
+                    sample_during_run = False
+                else:
+                    sample_during_run = True
             else:
                 w = np.zeros((self.n, k))
+                sample_during_run = False
 
-            if run_with_input:
-                x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + np.matmul(self.B, u[:, 0].reshape((-1, 1))) + w[:, 0].reshape((-1, 1))).flatten()
-                for i in np.arange(k-1):
-                    x[:, i+1] = (np.matmul(self.F, x[:, i].reshape((-1, 1))) + np.matmul(self.B, u[:, i+1].reshape((-1, 1))) + w[:, i+1].reshape((-1, 1))).flatten()
+            if sample_during_run:
+                if run_with_input:
+                    x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + np.matmul(self.B, u[:, 0].reshape((-1, 1))) + self.w.sample(self.x).reshape((-1, 1))).flatten()
+                    for i in np.arange(k-1):
+                        x[:, i+1] = (np.matmul(self.F, x[:, i].reshape((-1, 1))) + np.matmul(self.B, u[:, i+1].reshape((-1, 1))) + self.w.sample(x[:, i]).reshape((-1, 1))).flatten()
+                else:
+                    x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + self.w.sample(self.x).reshape((-1, 1))).flatten()
+                    for i in np.arange(k-1):
+                        x[:, i+1] = np.matmul(self.F, x[:, i].reshape((-1, 1)) + self.w.sample(x[:, i]).reshape((-1, 1))).flatten()
             else:
-                x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + w[:, 0].reshape((-1, 1))).flatten()
-                for i in np.arange(k-1):
-                    x[:, i+1] = np.matmul(self.F, x[:, i].reshape((-1, 1)) + w[:, i+1].reshape((-1, 1))).flatten()
+                if run_with_input:
+                    x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + np.matmul(self.B, u[:, 0].reshape((-1, 1))) + w[:, 0].reshape((-1, 1))).flatten()
+                    for i in np.arange(k-1):
+                        x[:, i+1] = (np.matmul(self.F, x[:, i].reshape((-1, 1))) + np.matmul(self.B, u[:, i+1].reshape((-1, 1))) + w[:, i+1].reshape((-1, 1))).flatten()
+                else:
+                    x[:, 0] = (np.matmul(self.F, self.x.reshape((-1, 1))) + w[:, 0].reshape((-1, 1))).flatten()
+                    for i in np.arange(k-1):
+                        x[:, i+1] = np.matmul(self.F, x[:, i].reshape((-1, 1)) + w[:, i+1].reshape((-1, 1))).flatten()
 
             # Next outputs
             if self.output_allowed:
                 z = np.zeros((self.p, k))
 
                 if self.observation_noise:
-                    v0 = self.v.sample().reshape((-1, 1))
-                    v = self.v.sample(k=k)
+                    if self.v.is_state_dependent:
+                        v0 = self.v.sample(self.x).reshape((-1, 1))
+                        v = self.v.sample(x, k=k)
+                    else:
+                        v0 = self.v.sample().reshape((-1, 1))
+                        v = self.v.sample(k=k)
                 else:
                     v0 = np.zeros((self.p, 1))
                     v = np.zeros((self.n, k))
