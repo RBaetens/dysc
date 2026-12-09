@@ -10,12 +10,30 @@ from .dynamical_systems import _BaseLinearSystem, DiscreteLinearSystem, Continuo
 ####################
 
 def _truncate_state(x, low, high):
-    """To handle periodic variables in the state."""
-    return
+    """To handle periodic variables in the state.
+    Will not work if multiple periods are crossed in 
+    one iteration.
+    """
 
-def _untruncate_state(x, low, high):
-    """To handle periodic variables in the state."""
-    return
+    period = high-low
+    x = np.where(x < low, x + period, x)
+    x = np.where(x > high, x - period, x)
+
+    return x
+
+def _untruncate_observation(z, x, low, high):
+    """To handle observations of periodic variables 
+    in the state. Will not work if multiple periods 
+    are crossed in one iteration.
+    """
+
+    period = high-low
+    diff = z-x
+    z = np.where(diff > 0.5*period, z - period, z)
+    z = np.where(diff < -0.5*period, z + period, z)
+
+    return z
+
 
 ###############################
 # MOST FUNDAMENTAL BASE CLASS #
@@ -24,7 +42,8 @@ def _untruncate_state(x, low, high):
 class _BaseKalmanFilter():
     """Base class for all Kalman filters. Every Kalman
     filter has an estimate for the state with an 
-    associated error covariance.
+    associated error covariance. !!! In child classes: 
+    call super().__init__() after self.n has been set. !!!
     """
 
     def __init__(self, xhat0=None, P0=None, periodic_variables=None):
@@ -61,7 +80,7 @@ class _BaseKalmanFilter():
                 raise TypeError(f"periodic_variables should be of type dict, but is of type {type(periodic_variables)} instead.")
 
             for key in periodic_variables.keys():
-                _checks.is_strict_pos_int(key, "The keys of periodic_variables")
+                _checks.is_pos_int(key, "The keys of periodic_variables")
                 if key >= self.n:
                     raise TypeError(f"The keys of periodic_variables should be indices for the state array, but found {key} among them.")
                 val = periodic_variables[key]
@@ -202,7 +221,7 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
     """Implementation of a Kalman filter for dynamical systems 
     obeying the following equations: 
 
-        x_k = F x_{k-1} + B u_k + w_k
+        x_k = F x_k-1 + B u_k-1 + w_k-1
         z_k = H x_k + D u_k + v_k
     
     ### Parameters
@@ -240,7 +259,7 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
     def __str__(self):
         return "DiscreteRegularKalmanFilter for the system below.\n" + self.system_string
 
-    def update(self, z, u=None):
+    def predict_update(self, z, u=None):
         """Execute one predict and update step for the filter.
         Updates xhat and P.
 
@@ -289,7 +308,8 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
         else:
             P_pred = self.F @ self.P @ self.F.transpose()
 
-        # Update step
+        ### Update step
+        # Update P and K
         if self.observation_noise:
             K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + self.R)
             A = np.eye(self.n) - K @ self.H
@@ -299,14 +319,23 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
             A = np.eye(self.n) - K @ self.H
             self.P = A @ P_pred @ A.transpose()
 
+        # 'Untruncate' the observation
+        if self.is_periodic:
+            z = _untruncate_observation(z, xhat_pred.flatten(), self._low, self._high)
+
+        # Update state estimate
         if update_with_input and self.D_defined:
             self.xhat = (xhat_pred + K @ (z.reshape((-1, 1)) - self.H @ xhat_pred - self.D @ u.reshape((-1, 1)))).flatten()
         else:
             self.xhat = (xhat_pred + K @ (z.reshape((-1, 1)) - self.H @ xhat_pred)).flatten()
 
+        # Truncate state
+        if self.is_periodic:
+            self.xhat = _truncate_state(self.xhat, self._low, self._high)
+
         return (self.xhat, self.P)
 
-    def update_arr(self, z, u=None):
+    def predict_update_arr(self, z, u=None):
         """Execute a number of predict and update steps for the filter.
         Updates xhat and P.
 
@@ -359,12 +388,12 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
 
         if update_with_input:
             for i in np.arange(z.shape[1]):
-                res_upd_i = self.update(z[:, i], u=u[:, i])
+                res_upd_i = self.predict_update(z[:, i], u=u[:, i])
                 xhat[:, i] = res_upd_i[0]
                 P[:, :, i] = res_upd_i[1]
         else:
             for i in np.arange(z.shape[1]):
-                res_upd_i = self.update(z[:, i])
+                res_upd_i = self.predict_update(z[:, i])
                 xhat[:, i] = res_upd_i[0]
                 P[:, :, i] = res_upd_i[1]
 

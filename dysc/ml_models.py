@@ -7,7 +7,7 @@ from sklearn.decomposition import PCA
 from sklearn.utils import shuffle
 
 from . import _checks
-from .noise import StateDependentGaussianWhiteNoise
+from .noise import StateDependentGaussianWhiteNoise, StationaryGaussianWhiteNoise
 
 
 class KnnErrors(BaseEstimator):
@@ -302,17 +302,22 @@ class KnnErrors(BaseEstimator):
 
         return
 
-    def as_noise(self, bias="extra_cov", noise_seed=None):
-        """Return a state-dependent noise process that mimics 
-        the errors made by the regressor.
+    def as_noise(self, state_dependent=True, bias="extra_cov", noise_seed=None):
+        """Return a noise process that mimics the errors made by 
+        the regressor.
 
         ### Parameters
+        - state_dependent: bool (Optional)
+
+            Whether to return a state-dependent or stationary 
+            noise process. Default is True.
+
         - bias: "ignore" | "exact" | "extra_cov" (Optional)
 
             How to handle the bias when the errors are represented 
             as noise. "ignore" sets the expected value of the noise 
             to zero and makes no further changes. "exact" sets the 
-            expected value of the noise as a function of the state. 
+            expected value of the noise (as a function of the state). 
             "extra_cov" integrates the bias into the covariance matrix 
             by squaring it and adding it to the diagonal. Default 
             is "extra_cov".
@@ -328,30 +333,49 @@ class KnnErrors(BaseEstimator):
         """
 
         # Input checks
+        _checks.is_bool(state_dependent, "state_dependent")
         if not bias in ["ignore", "exact", "extra_cov"]:
             raise ValueError(f"bias should be 'ignore', 'exact' or 'extra_cov' but is {bias} instead.")
         if not (noise_seed is None):
             _checks.is_int(noise_seed, "noise_seed")
 
-        # Define mu function/array and cov function
-        if bias == "ignore":
-            mu = np.zeros(self.n)
-            def cov(x):
-                _, cov_local = self.predict(x.reshape((1, -1)))
-                return cov_local[0]
-        elif bias == "exact":
-            def mu(x):
-                mu_local, _ = self.predict(x.reshape((1, -1)))
-                return mu_local[0]
-            def cov(x):
-                _, cov_local = self.predict(x.reshape((1, -1)))
-                return cov_local[0]
-        else:
-            mu = np.zeros(self.n)
-            def cov(x):
-                bias_local, cov_local = self.predict(x.reshape((1, -1)))
-                return (cov_local[0] + np.diag(bias_local[0]**2))
+        if state_dependent:
+            # Define mu function/array and cov function
+            if bias == "ignore":
+                mu = np.zeros(self.n)
+                def cov(x):
+                    _, cov_local = self.predict(x.reshape((1, -1)))
+                    return cov_local[0]
+            elif bias == "exact":
+                def mu(x):
+                    mu_local, _ = self.predict(x.reshape((1, -1)))
+                    return mu_local[0]
+                def cov(x):
+                    _, cov_local = self.predict(x.reshape((1, -1)))
+                    return cov_local[0]
+            else:
+                mu = np.zeros(self.n)
+                def cov(x):
+                    bias_local, cov_local = self.predict(x.reshape((1, -1)))
+                    return (cov_local[0] + np.diag(bias_local[0]**2))
 
-        noise_process = StateDependentGaussianWhiteNoise(self.n, mu, cov, seed=noise_seed)
+            # Instantiate process
+            noise_process = StateDependentGaussianWhiteNoise(self.n, mu, cov, seed=noise_seed)
+
+        else:
+            # Calculate global mean and covariance of the errors
+            if bias == "ignore":
+                mu = np.zeros(self.n)
+                cov = np.cov(self.errors, rowvar=False)
+            elif bias == "exact":
+                mu = np.mean(self.errors, axis=0)
+                cov = np.cov(self.errors, rowvar=False)
+            else:
+                mu = np.zeros(self.n)
+                cov = np.cov(self.errors, rowvar=False) + np.diag(np.mean(self.errors, axis=0)**2)
+
+            # Instantiate process
+            noise_process = StationaryGaussianWhiteNoise(n=self.n, mu=mu, cov=cov, seed=noise_seed)
+
 
         return noise_process
