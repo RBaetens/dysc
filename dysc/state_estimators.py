@@ -195,20 +195,26 @@ class _BaseRegularKalmanFilter(_BaseKalmanFilter):
 
         # Get noise covariances
         if self.process_noise:
-            if hasattr(self.w, "cov"):
-                self.Q = self.w.cov
+            if self.w.is_state_dependent:
+                self.Q = self.w.get_cov
             else:
-                samples = self.w.sample(k=10000)
-                self.Q = np.cov(samples)
+                if hasattr(self.w, "cov"):
+                    self.Q = self.w.cov
+                else:
+                    samples = self.w.sample(k=10000)
+                    self.Q = np.cov(samples)
         else:
             self.Q = None
 
         if self.observation_noise:
-            if hasattr(self.v, "cov"):
-                self.R = self.v.cov
+            if self.v.is_state_dependent:
+                self.R = self.v.get_cov
             else:
-                samples = self.v.sample(k=10000)
-                self.R = np.cov(samples)
+                if hasattr(self.v, "cov"):
+                    self.R = self.v.cov
+                else:
+                    samples = self.v.sample(k=10000)
+                    self.R = np.cov(samples)
         else:
             self.R = None
 
@@ -304,16 +310,25 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
             xhat_pred = self.F @ self.xhat.reshape((-1, 1))
 
         if self.process_noise:
-            P_pred = self.F @ self.P @ self.F.transpose() + self.Q
+            if self.w.is_state_dependent:
+                P_pred = self.F @ self.P @ self.F.transpose() + self.Q(xhat_pred.reshape((self.n,)))
+            else:
+                P_pred = self.F @ self.P @ self.F.transpose() + self.Q
         else:
             P_pred = self.F @ self.P @ self.F.transpose()
 
         ### Update step
         # Update P and K
         if self.observation_noise:
-            K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + self.R)
-            A = np.eye(self.n) - K @ self.H
-            self.P = A @ P_pred @ A.transpose() + K @ self.R @ K.transpose()
+            if self.v.is_state_dependent:
+                R = self.R(xhat_pred.reshape((self.n,)))
+                K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + R)
+                A = np.eye(self.n) - K @ self.H
+                self.P = A @ P_pred @ A.transpose() + K @ R @ K.transpose()
+            else:
+                K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + self.R)
+                A = np.eye(self.n) - K @ self.H
+                self.P = A @ P_pred @ A.transpose() + K @ self.R @ K.transpose()
         else:
             K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose())
             A = np.eye(self.n) - K @ self.H
