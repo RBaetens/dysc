@@ -252,9 +252,9 @@ class DiscreteLinearSystem(_BaseLinearSystem):
 
         res = "DiscreteLinearSystem:\n" + "x_k = \n" + str(self.F) + " * x_k-1"
         if self.input_allowed:
-            res = res + " +\n" + str(self.B) + " * u_k"
+            res = res + " +\n" + str(self.B) + " * u_k-1"
         if self.process_noise:
-            res = res + " + w_k"
+            res = res + " + w_k-1"
         if self.output_allowed:
             res = res + "\n\nz_k = \n" + str(self.H) + " * x_k"
         if self.D_defined:
@@ -623,41 +623,78 @@ class ContinuousLinearSystem(_BaseLinearSystem):
             
             if ut.size != self.m:
                 raise ValueError(f"'u' should give result of length {self.m} but result has length {ut.size} instead.")
-        
-        # Define initial value problem
-        t_eval = np.linspace(0, T, num=num)
 
-        if run_with_input:
-            if self.process_noise:
-                w = self.w.sample(k=num) # can't generate noise in f_ivp cause than solver might not converge
-                def f_ivp(t, x):
-                    ut = u(t).reshape((-1, 1))
-                    wt = w[:, np.argmax(t_eval > t)].reshape((-1, 1))
-                    return (np.matmul(self.F, x.reshape((-1, 1))) + np.matmul(self.B, ut) + wt).flatten()
+        # See if you have to sample during the simulation, way slower :(
+        if self.process_noise:
+            sample_during_run = self.w.is_state_dependent
+        else:
+            sample_during_run = False
 
+        ### State-dependent process noise
+        if sample_during_run:
+            # Initialize final results
+            t = np.linspace(0, T, num=num)
+            x = np.zeros((self.n, num))
+            x[:, 0] = self.x
+
+            # Sample noise at point in t and keep constant until next point in t
+            for i in np.arange(num-1):
+                t_eval_i = np.linspace(t[i], t[i+1], num=10)
+                w_i = self.w.sample(x[:, i]).reshape((-1, 1))
+
+                if run_with_input:
+                    def f_ivp(t, x):
+                        ut = u(t).reshape((-1, 1))
+                        return (np.matmul(self.F, x.reshape((-1, 1))) + np.matmul(self.B, ut) + w_i).flatten()
+                else:
+                    def f_ivp(t, x):
+                        return (np.matmul(self.F, x.reshape((-1, 1))) + w_i).flatten()
+
+                # Solve initial value problem and unpack solution
+                ivp_res_i = solve_ivp(f_ivp, (t[i], t[i+1]), x[:, i], t_eval=t_eval_i)
+    
+                if ivp_res_i.status == 0:
+                    x[:, i+1] = ivp_res_i.y[:, -1]
+                else:
+                    raise RuntimeError("scipy.integrate.solve_ivp failed")
+
+
+        ### No state-dependent process noise
+        else:
+            # Define initial value problem
+            t_eval = np.linspace(0, T, num=num)
+
+            if run_with_input:
+                if self.process_noise:
+                    w = self.w.sample(k=num) # can't generate noise in f_ivp cause than solver might not converge
+                    def f_ivp(t, x):
+                        ut = u(t).reshape((-1, 1))
+                        wt = w[:, np.argmax(t_eval > t)].reshape((-1, 1))
+                        return (np.matmul(self.F, x.reshape((-1, 1))) + np.matmul(self.B, ut) + wt).flatten()
+
+                else:
+                    def f_ivp(t, x):
+                        ut = u(t).reshape((-1, 1))
+                        return (np.matmul(self.F, x.reshape((-1, 1))) + np.matmul(self.B, ut)).flatten()
+                
             else:
-                def f_ivp(t, x):
-                    ut = u(t).reshape((-1, 1))
-                    return (np.matmul(self.F, x.reshape((-1, 1))) + np.matmul(self.B, ut)).flatten()
+                if self.process_noise:
+                    w = self.w.sample(k=num)
+                    def f_ivp(t, x):
+                        wt = w[:, np.argmax(t_eval > t)].reshape((-1, 1))
+                        return (np.matmul(self.F, x.reshape((-1, 1))) + wt).flatten()
+                else:
+                    def f_ivp(t, x):
+                        return np.matmul(self.F, x.reshape((-1, 1))).flatten()
             
-        else:
-            if self.process_noise:
-                w = self.w.sample(k=num)
-                def f_ivp(t, x):
-                    wt = w[:, np.argmax(t_eval > t)].reshape((-1, 1))
-                    return (np.matmul(self.F, x.reshape((-1, 1))) + wt).flatten()
-            else:
-                def f_ivp(t, x):
-                    return np.matmul(self.F, x.reshape((-1, 1))).flatten()
-        
-        # Solve initial value problem and unpack solution
-        ivp_res = solve_ivp(f_ivp, (0, T), self.x, t_eval=t_eval)
+            # Solve initial value problem and unpack solution
+            ivp_res = solve_ivp(f_ivp, (0, T), self.x, t_eval=t_eval)
 
-        if ivp_res.status == 0:
-            t = ivp_res.t
-            x = ivp_res.y
-        else:
-            raise RuntimeError("scipy.integrate.solve_ivp failed")
+            if ivp_res.status == 0:
+                t = ivp_res.t
+                x = ivp_res.y
+            else:
+                raise RuntimeError("scipy.integrate.solve_ivp failed")
         
         # Calculate corresponding outputs
         if self.output_allowed:
@@ -672,7 +709,10 @@ class ContinuousLinearSystem(_BaseLinearSystem):
                     z[:, i] = np.matmul(self.H, x[:, i].reshape((-1, 1))).flatten()
             
             if self.observation_noise:
-                z = z + self.v.sample(k=num)
+                if self.v.is_state_dependent:
+                    z = z + self.v.sample(x, k=num)
+                else:
+                    z = z + self.v.sample(k=num)
         else:
             z = None
             
@@ -825,7 +865,7 @@ class DiscreteNonlinearSystem(_BaseNonlinearSystem):
     Implementation of a dynamical system obeying the following 
     equations: 
 
-        x_k = f(x_{k-1}, u_k) + w_k
+        x_k = f(x_k-1, u_k-1) + w_k-1
         z_k = h(x_k, u_k) + v_k
 
     This system can be simulated. 
@@ -901,10 +941,10 @@ class DiscreteNonlinearSystem(_BaseNonlinearSystem):
 
         res = "DiscreteNonlinearSystem:\nx_k = f(x_k-1"
         if self.input_allowed:
-            res = res + ", u_k"
+            res = res + ", u_k-1"
         res = res + ")"
         if self.process_noise:
-            res = res + " + w_k"
+            res = res + " + w_k-1"
 
         if self.output_allowed:
             res = res + "\ny_k = h(x_k"
@@ -983,7 +1023,10 @@ class DiscreteNonlinearSystem(_BaseNonlinearSystem):
         if k == 1:
             # Next state
             if self.process_noise:
-                w0 = self.w.sample()
+                if self.w.is_state_dependent:
+                    w0 = self.w.sample(self.x)
+                else:
+                    w0 = self.w.sample()
             else:
                 w0 = np.zeros(self.n)
 
@@ -995,8 +1038,12 @@ class DiscreteNonlinearSystem(_BaseNonlinearSystem):
             # Next output
             if self.output_allowed:
                 if self.observation_noise:
-                    v0 = self.v.sample()
-                    v1 = self.v.sample()
+                    if self.v.is_state_dependent:
+                        v0 = self.v.sample(self.x)
+                        v1 = self.v.sample(x1)
+                    else:
+                        v0 = self.v.sample()
+                        v1 = self.v.sample()
                 else:
                     v0 = np.zeros(self.p)
                     v1 = np.zeros(self.p)
@@ -1028,26 +1075,45 @@ class DiscreteNonlinearSystem(_BaseNonlinearSystem):
             x = np.zeros((self.n, k))
 
             if self.process_noise:
-                w = self.w.sample(k=k)
+                if not self.w.is_state_dependent:
+                    w = self.w.sample(k=k)
+                    sample_during_run = False
+                else:
+                    sample_during_run = True
             else:
                 w = np.zeros((self.n, k))
+                sample_during_run = False
 
-            if run_with_input:
-                x[:, 0] = self.f(self.x, u[:, 0]) + w[:, 0]
-                for i in np.arange(k-1):
-                    x[:, i+1] = self.f(x[:, i], u[:, i+1]) + w[:, i+1]
+            if sample_during_run:
+                if run_with_input:
+                    x[:, 0] = self.f(self.x, u[:, 0]) + self.w.sample(self.x)
+                    for i in np.arange(k-1):
+                        x[:, i+1] = self.f(x[:, i], u[:, i+1]) + self.w.sample(x[:, i])
+                else:
+                    x[:, 0] = self.f(self.x) + self.w.sample(self.x)
+                    for i in np.arange(k-1):
+                        x[:, i+1] = self.f(x[:, i]) + self.w.sample(x[:, i])
             else:
-                x[:, 0] = self.f(self.x) + w[:, 0]
-                for i in np.arange(k-1):
-                    x[:, i+1] = self.f(x[:, i]) + w[:, i+1]
+                if run_with_input:
+                    x[:, 0] = self.f(self.x, u[:, 0]) + w[:, 0]
+                    for i in np.arange(k-1):
+                        x[:, i+1] = self.f(x[:, i], u[:, i+1]) + w[:, i+1]
+                else:
+                    x[:, 0] = self.f(self.x) + w[:, 0]
+                    for i in np.arange(k-1):
+                        x[:, i+1] = self.f(x[:, i]) + w[:, i+1]
 
             # Next outputs
             if self.output_allowed:
                 z = np.zeros((self.p, k))
 
                 if self.observation_noise:
-                    v0 = self.v.sample()
-                    v = self.v.sample(k=k)
+                    if self.v.is_state_dependent:
+                        v0 = self.v.sample(self.x)
+                        v = self.v.sample(x, k=k)
+                    else:
+                        v0 = self.v.sample()
+                        v = self.v.sample(k=k)
                 else:
                     v0 = np.zeros((self.p, 1))
                     v = np.zeros((self.n, k))
@@ -1226,11 +1292,11 @@ class ContinuousNonlinearSystem(_BaseNonlinearSystem):
         _checks.is_strict_pos_int(num, "num")
 
         if not(uarr is None):
-                    _checks.is_mat(uarr, "uarr")      
-                    if uarr.shape[0] != self.m:
-                        raise ValueError(f"'uarr' contains column vectors of size {uarr.shape[0]}, but should have columns of size {self.m}.")
-                    u = _uarr2ut(uarr, T)
-                    num = uarr.shape[1]
+            _checks.is_mat(uarr, "uarr")      
+            if uarr.shape[0] != self.m:
+                raise ValueError(f"'uarr' contains column vectors of size {uarr.shape[0]}, but should have columns of size {self.m}.")
+            u = _uarr2ut(uarr, T)
+            num = uarr.shape[1]
 
         if u is None:
             run_with_input = False
@@ -1254,41 +1320,77 @@ class ContinuousNonlinearSystem(_BaseNonlinearSystem):
             
             if ut.size != self.m:
                 raise ValueError(f"'u' should give result of length {self.m} but result has length {ut.size} instead.")
-        
-        # Define initial value problem
-        t_eval = np.linspace(0, T, num=num)
 
-        if run_with_input:
-            if self.process_noise:
-                w = self.w.sample(k=num) # can't generate noise in f_ivp cause than solver might not converge
-                def f_ivp(t, x):
-                    ut = u(t)
-                    wt = w[:, np.argmax(t_eval > t)]
-                    return (self.f(x, ut) + wt)
+        # See if you have to sample during the simulation, way slower :(
+        if self.process_noise:
+            sample_during_run = self.w.is_state_dependent
+        else:
+            sample_during_run = False
 
+        ### State-dependent process noise
+        if sample_during_run:
+            # Initialize final results
+            t = np.linspace(0, T, num=num)
+            x = np.zeros((self.n, num))
+            x[:, 0] = self.x
+
+            # Sample noise at point in t and keep constant until next point in t
+            for i in np.arange(num-1):
+                t_eval_i = np.linspace(t[i], t[i+1], num=10)
+                w_i = self.w.sample(x[:, i])
+
+                if run_with_input:
+                    def f_ivp(t, x):
+                        ut = u(t)
+                        return (self.f(x, ut) + w_i)
+                else:
+                    def f_ivp(t, x):
+                        return (self.f(x) + w_i)
+
+                # Solve initial value problem and unpack solution
+                ivp_res_i = solve_ivp(f_ivp, (t[i], t[i+1]), x[:, i], t_eval=t_eval_i)
+    
+                if ivp_res_i.status == 0:
+                    x[:, i+1] = ivp_res_i.y[:, -1]
+                else:
+                    raise RuntimeError("scipy.integrate.solve_ivp failed")
+
+        ### No state-dependent process noise
+        else:
+            # Define initial value problem
+            t_eval = np.linspace(0, T, num=num)
+
+            if run_with_input:
+                if self.process_noise:
+                    w = self.w.sample(k=num) # can't generate noise in f_ivp cause than solver might not converge
+                    def f_ivp(t, x):
+                        ut = u(t)
+                        wt = w[:, np.argmax(t_eval > t)]
+                        return (self.f(x, ut) + wt)
+
+                else:
+                    def f_ivp(t, x):
+                        ut = u(t)
+                        return self.f(x, ut)
+                
             else:
-                def f_ivp(t, x):
-                    ut = u(t)
-                    return self.f(x, ut)
+                if self.process_noise:
+                    w = self.w.sample(k=num)
+                    def f_ivp(t, x):
+                        wt = w[:, np.argmax(t_eval > t)]
+                        return (self.f(x) + wt)
+                else:
+                    def f_ivp(t, x):
+                        return self.f(x)
             
-        else:
-            if self.process_noise:
-                w = self.w.sample(k=num)
-                def f_ivp(t, x):
-                    wt = w[:, np.argmax(t_eval > t)]
-                    return (self.f(x) + wt)
-            else:
-                def f_ivp(t, x):
-                    return self.f(x)
-        
-        # Solve initial value problem and unpack solution
-        ivp_res = solve_ivp(f_ivp, (0, T), self.x, t_eval=t_eval)
+            # Solve initial value problem and unpack solution
+            ivp_res = solve_ivp(f_ivp, (0, T), self.x, t_eval=t_eval)
 
-        if ivp_res.status == 0:
-            t = ivp_res.t
-            x = ivp_res.y
-        else:
-            raise RuntimeError("scipy.integrate.solve_ivp failed")
+            if ivp_res.status == 0:
+                t = ivp_res.t
+                x = ivp_res.y
+            else:
+                raise RuntimeError("scipy.integrate.solve_ivp failed")
         
         # Calculate corresponding outputs
         if self.output_allowed:
@@ -1303,7 +1405,10 @@ class ContinuousNonlinearSystem(_BaseNonlinearSystem):
                     z[:, i] = self.h(x[:, i])
             
             if self.observation_noise:
-                z = z + self.v.sample(k=num)
+                if self.v.is_state_dependent:
+                    z = z + self.v.sample(x, k=num)
+                else:
+                    z = z + self.v.sample(k=num)
         else:
             z = None
             

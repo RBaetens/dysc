@@ -1,7 +1,7 @@
 import numpy as np
 
 from . import _checks
-from .ml_models import KnnErrors
+
 
 class _BaseNoise():
     """A base class to enable type checking for noise in general.
