@@ -42,8 +42,15 @@ def _untruncate_observation(z, x, low, high):
 class _BaseKalmanFilter():
     """Base class for all Kalman filters. Every Kalman
     filter has an estimate for the state with an 
-    associated error covariance. !!! In child classes: 
-    call super().__init__() after self.n has been set. !!!
+    associated error covariance. 
+    
+    !!! Child classes: call super().__init__() after 
+    system-related attributes (e.g. self.n, self.input_allowed, ...) 
+    have been set. !!!
+
+    !!! Child classes: should provide a _predict() and a 
+    _update() method that implement the predict and update 
+    step of the Kalman filter for one iteration. !!!
     """
 
     def __init__(self, xhat0=None, P0=None, periodic_variables=None):
@@ -170,13 +177,222 @@ class _BaseKalmanFilter():
             
         return
 
+    def _check_filter(self, z, u, method):
+        """Does all the checks required before calling predict(), 
+        update() or predict_update().
+
+        ### Parameters:
+        - z: None | array
+
+            The observations. None or of shape (p, ) or (p, n_obs).
+
+        - u: None | array
+
+            The inputs. None or of shape (m, ) or (m, n_obs).
+
+        - method: "predict" | "update" | "predict_update"
+
+            Which method the check is for. For update(), only 
+            shape (m, ) is allowed for u. For predict(), z must 
+            be None.
+
+        ### Returns
+        - n_obs: int
+
+            Amount of observations.
+
+        - n_inp: int
+
+            Amount of inputs.
+
+        - with_input: bool
+
+            Whether the input should be taken into account.
+        """
+
+        # Check if filter is initialized
+        if not(self.P_defined):
+            raise RuntimeError("Tried to update filter but error covariance P is not defined. You can set this using set_P0() or during initialization of the filter.")
+        if not(self.xhat_defined):
+            raise RuntimeError("Tried to update filter but state estimate xhat is not defined. You can set this using set_xhat0() or during initialization of the filter.")
+        
+        # z
+        if method == "predict":
+            if not (z is None):
+                raise TypeError(f"z should be None for the predict() method.")
+            n_obs = 0
+        elif (method == "update") or (method == "predict_update"):
+            if isinstance(z, np.ndarray):
+                if z.ndim == 1:
+                    _checks.is_vec_n(z, self.p, "z")
+                    n_obs = 1
+                elif z.ndim == 2:
+                    _checks.is_mat(z, "z")
+                    n_obs = z.shape[1]
+                    if z.shape[0] != self.p:
+                        raise ValueError(f"z should have size {self.p} along axis 0, but is of shape {z.shape} instead.")
+                else:
+                    raise ValueError(f"z should be of shape ({self.p}, ) or ({self.p}, n_obs) but is of shape {z.shape} instead.")
+            else:
+                raise TypeError(f"z should be of type numpy.ndarray, but is type {type(z)} instead.")
+        else:
+            raise ValueError(f"method should be 'predict', 'update' or 'predict_update', but is {method} instead.")
+
+        # u
+        if method == "update":
+            if u is None:
+                n_inp = 0
+                with_input = False
+            elif not(self.input_allowed):
+                raise RuntimeError("The filter does not accept input.")
+            
+            _checks.is_vec_n(u, self.m, "u")
+            n_inp = 1
+            with_input = True
+
+        else:
+            if u is None:
+                n_inp = 0
+                with_input = False
+            elif not(self.input_allowed):
+                raise RuntimeError("The filter does not accept input.")
+            elif isinstance(u, np.ndarray):
+                if u.ndim == 1:
+                    _checks.is_vec_n(u, self.m, "u")
+                    n_inp = 1
+                elif u.ndim == 2:
+                    _checks.is_mat(u, "u")
+                    n_inp = u.shape[1]
+                    if u.shape[0] != self.m:
+                        raise ValueError(f"u should have size {self.m} along axis 0, but is of shape {u.shape} instead.")
+                else:
+                    raise ValueError(f"u should be of shape ({self.m}, ) or ({self.m}, n_obs) but is of shape {u.shape} instead.")
+                
+                if (n_inp != n_obs) and (method != "predict"):
+                    raise ValueError(f"z, and u should have the same size along axis 1, or both be 1-dimensional, but are of shapes {z.shape} and {u.shape} respectively.")
+                
+                with_input = True
+            else:
+                raise TypeError(f"u should be None, or of type numpy.ndarray, but is type {type(u)} instead.")
+        
+        return n_obs, n_inp, with_input
+
+    def predict(self, u=None, k=1):
+        """Propagate the filter forward in time for one or 
+        more steps. Propagating for multiple steps can be useful 
+        when no new observations are available. 
+        
+        ### Parameters
+        - u: None | array (Optional)
+
+            Inputs to use for every step. Should be None 
+            or of shape (m, ) or (m, n_inp). Default is None.
+
+        - k: int (Optional)
+
+            Amount of steps if u is not given. Default is 1.
+
+        ### Returns
+        - res: tuple
+
+            (xhat, P), sequence of estimated states and corresponding 
+            error covariance matrix estimates. Of shapes (n, n_inp) and 
+            (n, n, n_inp), or (n, k) and (n, n, k).
+        """
+
+        # Run checks
+        _, n_inp, with_input = self._check_filter(None, u, "predict")
+        _checks.is_strict_pos_int(k, "k")
+        if not with_input:
+            n_inp = k
+
+        # Predict
+        if n_inp == 1:
+            xhat, P = self._predict(u, with_input)
+        else:
+            xhat = np.zeros((self.n, n_inp))
+            P = np.zeros((self.n, self.n, n_inp))
+            if with_input:
+                for i in np.arange(n_inp):
+                    xhat[:, i], P[:, :, i] = self._predict(u[:, i], with_input)
+            else:
+                for i in np.arange(n_inp):
+                    xhat[:, i], P[:, :, i] = self._predict(u, with_input)
+        
+        return (xhat, P)
+
+    def update(self, z, u=None):
+        """Update the filter using 1 observation or a sequence of 
+        observations. Be careful: this does not propagate the filter 
+        forward in time! A sequence would mean multiple independent 
+        observations at the same time step which can rarely be used. 
+        Use predict_update() to handle a sequence of observations at 
+        different times. Updates xhat and P.
+        
+        ### Parameters
+        - z: array
+
+            The observation(s) at one time. Should be of shape (p, n_obs), 
+            with n_obs the amount of observations.
+        
+        - u: None or array (Optional)
+
+            The corresponding input, if applicable. Should be of 
+            shape (m, ). Default is None. 
+        
+        ### Returns
+        - res: tuple
+
+            (xhat, P), sequence of estimated states and corresponding 
+            error covariance matrix estimates. Of shapes (n, n_obs) and 
+            (n, n, n_obs).
+        """
+
+        # Run checks
+        n_obs, _, with_input = self._check_filter(z, u, "update")
+
+        # Update
+        if n_obs == 1:
+            xhat, P = self._update(z, u, with_input)
+        else:
+            xhat = np.zeros((self.n, n_obs))
+            P = np.zeros((self.n, self.n, n_obs))
+            for i in np.arange(n_obs):
+                xhat[:, i], P[:, :, i] = self._update(z[:, i], u, with_input)
+        
+        return (xhat, P)
+
+    def predict_update(self, z, u=None):
+        # Run checks
+        n_obs, _, with_input = self._check_filter(z, u, "predict_update")
+
+        # Update
+        if n_obs == 1:
+            _ = self._predict(u, with_input)
+            xhat, P = self._update(z, u, with_input)
+        else:
+            xhat = np.zeros((self.n, n_obs))
+            P = np.zeros((self.n, self.n, n_obs))
+            if with_input:
+                for i in np.arange(n_obs):
+                    _ = self._predict(u[:, i], with_input)
+                    xhat[:, i], P[:, :, i] = self._update(z[:, i], u[:, i], with_input)
+            else:
+                for i in np.arange(n_obs):
+                    _ = self._predict(u, with_input)
+                    xhat[:, i], P[:, :, i] = self._update(z[:, i], u, with_input)
+        
+        return (xhat, P)
 
 ##################
 # LINEAR SYSTEMS #
 ##################
 
 class _BaseRegularKalmanFilter(_BaseKalmanFilter):
-    """Base class for regular (linear) Kalman filters."""
+    """Base class for regular (linear) Kalman filters. 
+    The discrete and continuous filter share the same 
+    update equations and most of the __init__() function. 
+    """
 
     def __init__(self, system, xhat0=None, P0=None, periodic_variables=None):
         # Check system and assign derived attributes
@@ -223,18 +439,42 @@ class _BaseRegularKalmanFilter(_BaseKalmanFilter):
 
         return
 
-    def _update_z(self, z):
-        # no input checking --> faster
-        return
+    def _update(self, z, u, with_input):
+        """Performs one update iteration. See predict_update() or 
+        update() for more info.
+        """
 
-    def _update_zu(self, z, u):
-        # no input checking --> faster
-        return
+        # Update P and K
+        if self.observation_noise:
+            if self.v.is_state_dependent:
+                R = self.R(self.xhat)
+                K = self.P @ self.H.transpose() @ np.linalg.inv(self.H @ self.P @ self.H.transpose() + R)
+                A = np.eye(self.n) - K @ self.H
+                self.P = A @ self.P @ A.transpose() + K @ R @ K.transpose()
+            else:
+                K = self.P @ self.H.transpose() @ np.linalg.inv(self.H @ self.P @ self.H.transpose() + self.R)
+                A = np.eye(self.n) - K @ self.H
+                self.P = A @ self.P @ A.transpose() + K @ self.R @ K.transpose()
+        else:
+            K = self.P @ self.H.transpose() @ np.linalg.inv(self.H @ self.P @ self.H.transpose())
+            A = np.eye(self.n) - K @ self.H
+            self.P = A @ self.P @ A.transpose()
 
-    def update(self, z, u=None):
-        # input checking + call _update_z() or _update_zu()
-        # support single and mulitple observations
-        return
+        # 'Untruncate' the observation
+        if self.is_periodic:
+            z = _untruncate_observation(z, self.xhat, self._low, self._high)
+
+        # Update state estimate
+        if with_input and self.D_defined:
+            self.xhat = (self.xhat.reshape((-1, 1)) + K @ (z.reshape((-1, 1)) - self.H @ self.xhat.reshape((-1, 1)) - self.D @ u.reshape((-1, 1)))).flatten()
+        else:
+            self.xhat = (self.xhat.reshape((-1, 1)) + K @ (z.reshape((-1, 1)) - self.H @ self.xhat.reshape((-1, 1)))).flatten()
+
+        # Truncate state
+        if self.is_periodic:
+            self.xhat = _truncate_state(self.xhat, self._low, self._high)
+
+        return (self.xhat, self.P)
 
 class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
     """Implementation of a Kalman filter for dynamical systems 
@@ -278,170 +518,25 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
     def __str__(self):
         return "DiscreteRegularKalmanFilter for the system below.\n" + self.system_string
 
-    def predict_update(self, z, u=None):
-        """Execute one predict and update step for the filter.
-        Updates xhat and P.
-
-        ### Parameters
-        - z: array
-
-            The newest measurement.
-        
-        - u: None or array (Optional)
-
-            The corresponding input. Default is None.
-
-        ### Returns
-        - res: tuple
-
-            (xhat, P), updated state estimate and corresponding 
-            error covariance estimate. 
+    def _predict(self, u, with_input):
+        """Performs one predict iteration. See predict_update() or 
+        predict() for more info.
         """
 
-        # Check if filter is initialized
-        if not(self.P_defined):
-            raise RuntimeError("Tried to update filter but error covariance P is not defined. You can set this using set_P0() or during initialization of the filter.")
-        if not(self.xhat_defined):
-            raise RuntimeError("Tried to update filter but state estimate xhat is not defined. You can set this using set_xhat0() or during initialization of the filter.")
-        
-        # Input checking
-        _checks.is_vec_n(z, self.p, "z")
-
-        if u is None:
-            update_with_input = False
-        elif not(self.input_allowed):
-            raise RuntimeError("The filter does not accept input.")
+        if with_input:
+            self.xhat = (self.F @ self.xhat.reshape((-1, 1)) + self.B @ u.reshape((-1, 1))).flatten()
         else:
-            _checks.is_vec_n(u, self.m, "u")
-            update_with_input = True
-
-
-        # Predict step
-        if update_with_input:
-            xhat_pred = self.F @ self.xhat.reshape((-1, 1)) + self.B @ u.reshape((-1, 1))
-        else:
-            xhat_pred = self.F @ self.xhat.reshape((-1, 1))
+            self.xhat = (self.F @ self.xhat.reshape((-1, 1))).flatten()
 
         if self.process_noise:
             if self.w.is_state_dependent:
-                P_pred = self.F @ self.P @ self.F.transpose() + self.Q(xhat_pred.reshape((self.n,)))
+                self.P = self.F @ self.P @ self.F.transpose() + self.Q(self.xhat)
             else:
-                P_pred = self.F @ self.P @ self.F.transpose() + self.Q
+                self.P = self.F @ self.P @ self.F.transpose() + self.Q
         else:
-            P_pred = self.F @ self.P @ self.F.transpose()
-
-        ### Update step
-        # Update P and K
-        if self.observation_noise:
-            if self.v.is_state_dependent:
-                R = self.R(xhat_pred.reshape((self.n,)))
-                K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + R)
-                A = np.eye(self.n) - K @ self.H
-                self.P = A @ P_pred @ A.transpose() + K @ R @ K.transpose()
-            else:
-                K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + self.R)
-                A = np.eye(self.n) - K @ self.H
-                self.P = A @ P_pred @ A.transpose() + K @ self.R @ K.transpose()
-        else:
-            K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose())
-            A = np.eye(self.n) - K @ self.H
-            self.P = A @ P_pred @ A.transpose()
-
-        # 'Untruncate' the observation
-        if self.is_periodic:
-            z = _untruncate_observation(z, xhat_pred.flatten(), self._low, self._high)
-
-        # Update state estimate
-        if update_with_input and self.D_defined:
-            self.xhat = (xhat_pred + K @ (z.reshape((-1, 1)) - self.H @ xhat_pred - self.D @ u.reshape((-1, 1)))).flatten()
-        else:
-            self.xhat = (xhat_pred + K @ (z.reshape((-1, 1)) - self.H @ xhat_pred)).flatten()
-
-        # Truncate state
-        if self.is_periodic:
-            self.xhat = _truncate_state(self.xhat, self._low, self._high)
+            self.P = self.F @ self.P @ self.F.transpose()
 
         return (self.xhat, self.P)
-
-    def predict_update_arr(self, z, u=None):
-        """Execute a number of predict and update steps for the filter.
-        Updates xhat and P.
-
-        ### Parameters
-        - z: array
-
-            The newest measurements. Should be of shape (p, k), 
-            with k the amount of observations.
-        
-        - u: None or array (Optional)
-
-            The corresponding input, if applicable. Should be of 
-            shape (m, k), with k the amount of observations. 
-            Default is None. 
-        
-        ### Returns
-        - res: tuple
-
-            (xhat, P), sequence of estimated states and corresponding 
-            error covariance matrix estimates. Of shapes (n, k) and 
-            (n, n, k).
-        """
-
-        # Check if filter is initialized
-        if not(self.P_defined):
-            raise RuntimeError("Tried to update filter but error covariance P is not defined. You can set this using set_P0() or during initialization of the filter.")
-        if not(self.xhat_defined):
-            raise RuntimeError("Tried to update filter but state estimate xhat is not defined. You can set this using set_xhat0() or during initialization of the filter.")
-        
-        # Input checking
-        _checks.is_mat(z, "z")
-        if z.shape[0] != self.p:
-            raise ValueError(f"z should have size {self.p} along axis 0, but is of shape {z.shape} instead.")
-
-        if u is None:
-            update_with_input = False
-        elif not(self.input_allowed):
-            raise RuntimeError("The filter does not accept input.")
-        else:
-            _checks.is_mat(u, "u")
-            if u.shape[0] != self.m:
-                raise ValueError(f"u should have size {self.m} along axis 0, but is of shape {u.shape} instead.")
-            update_with_input = True
-
-            if z.shape[1] != u.shape[1]:
-                raise ValueError(f"z, and u should have the same size along axis 1, but are of shapes {z.shape} and {u.shape} respectively.")
-
-        xhat = np.zeros((self.n, z.shape[1]))
-        P = np.zeros((self.n, self.n, z.shape[1]))
-
-        if update_with_input:
-            for i in np.arange(z.shape[1]):
-                res_upd_i = self.predict_update(z[:, i], u=u[:, i])
-                xhat[:, i] = res_upd_i[0]
-                P[:, :, i] = res_upd_i[1]
-        else:
-            for i in np.arange(z.shape[1]):
-                res_upd_i = self.predict_update(z[:, i])
-                xhat[:, i] = res_upd_i[0]
-                P[:, :, i] = res_upd_i[1]
-
-        return (xhat, P)
-
-    def _predict_z(self, z):
-        # no input checking --> faster
-        return
-
-    def _predict_zu(self, z, u):
-        # no input checking --> faster
-        return
-
-    def predict(self, z, u=None):
-        # input checking + call _update_z() or _update_zu()
-        # support single and mulitple observations
-        return
-
-    # Change predict_update() to so that it uses other functions
-    # and we can remove predict_update_arr()
 
 class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
     """Implementation of a Kalman filter for dynamical systems 
@@ -506,46 +601,13 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
     def __str__(self):
         return "ContinuousRegularKalmanFilter for the system below.\n" + self.system_string
 
-    def predict_update(self, z, u=None):
-        """Execute one predict and update step for the filter. 
-        Updates xhat and P.
-
-        ### Parameters
-        - z: array
-
-            The newest measurement.
-        
-        - u: None or array (Optional)
-
-            The corresponding input. Default is None.
-
-        ### Returns
-        - res: tuple
-
-            (xhat, P), updated state estimate and corresponding 
-            error covariance estimate. 
+    def _predict(self, u, with_input):
+        """Performs one predict iteration. See predict_update() or 
+        predict() for more info.
         """
-
-        # Check if filter is initialized
-        if not(self.P_defined):
-            raise RuntimeError("Tried to update filter but error covariance P is not defined. You can set this using set_P0() or during initialization of the filter.")
-        if not(self.xhat_defined):
-            raise RuntimeError("Tried to update filter but state estimate xhat is not defined. You can set this using set_xhat0() or during initialization of the filter.")
         
-        # Input checking
-        _checks.is_vec_n(z, self.p, "z")
-
-        if u is None:
-            update_with_input = False
-        elif not(self.input_allowed):
-            raise RuntimeError("The filter does not accept input.")
-        else:
-            _checks.is_vec_n(u, self.m, "u")
-            update_with_input = True
-
-        ### Predict step
         # xhat
-        if update_with_input:
+        if with_input:
             def f_ivp(t, x):
                 return (self.F @ x.reshape((-1, 1)) + self.B @ u.reshape((-1, 1))).flatten()
         else:
@@ -558,7 +620,7 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
             x = ivp_res.y
         else:
             raise RuntimeError("scipy.integrate.solve_ivp failed during predict step for x")
-        xhat_pred = x[:, -1]
+        self.xhat = x[:, -1]
 
         # P
         if self.process_noise:
@@ -583,120 +645,9 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
             P = ivp_res.y
         else:
             raise RuntimeError("scipy.integrate.solve_ivp failed during predict step for P")
-        P_pred = P[:, -1].reshape((self.n, self.n))
-
-        ### Update step
-        # Update P and K
-        if self.observation_noise:
-            if self.v.is_state_dependent:
-                R = self.R(xhat_pred.reshape((self.n,)))
-                K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + R)
-                A = np.eye(self.n) - K @ self.H
-                self.P = A @ P_pred @ A.transpose() + K @ R @ K.transpose()
-            else:
-                K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose() + self.R)
-                A = np.eye(self.n) - K @ self.H
-                self.P = A @ P_pred @ A.transpose() + K @ self.R @ K.transpose()
-        else:
-            K = P_pred @ self.H.transpose() @ np.linalg.inv(self.H @ P_pred @ self.H.transpose())
-            A = np.eye(self.n) - K @ self.H
-            self.P = A @ P_pred @ A.transpose()
-
-        # 'Untruncate' the observation
-        if self.is_periodic:
-            z = _untruncate_observation(z, xhat_pred.flatten(), self._low, self._high)
-
-        # Update state estimate
-        if update_with_input and self.D_defined:
-            self.xhat = (xhat_pred + K @ (z.reshape((-1, 1)) - self.H @ xhat_pred - self.D @ u.reshape((-1, 1)))).flatten()
-        else:
-            self.xhat = (xhat_pred + K @ (z.reshape((-1, 1)) - self.H @ xhat_pred)).flatten()
-
-        # Truncate state
-        if self.is_periodic:
-            self.xhat = _truncate_state(self.xhat, self._low, self._high)
+        self.P = P[:, -1].reshape((self.n, self.n))
 
         return (self.xhat, self.P)
-
-    def predict_update_arr(self, z, u=None):
-        """Execute a number of predict and update steps for the filter.
-        Updates xhat and P.
-
-        ### Parameters
-        - z: array
-
-            The newest measurements. Should be of shape (p, k), 
-            with k the amount of observations.
-        
-        - u: None or array (Optional)
-
-            The corresponding input, if applicable. Should be of 
-            shape (m, k), with k the amount of observations. 
-            Default is None. 
-        
-        ### Returns
-        - res: tuple
-
-            (xhat, P), sequence of estimated states and corresponding 
-            error covariance matrix estimates. Of shapes (n, k) and 
-            (n, n, k).
-        """
-
-        # Check if filter is initialized
-        if not(self.P_defined):
-            raise RuntimeError("Tried to update filter but error covariance P is not defined. You can set this using set_P0() or during initialization of the filter.")
-        if not(self.xhat_defined):
-            raise RuntimeError("Tried to update filter but state estimate xhat is not defined. You can set this using set_xhat0() or during initialization of the filter.")
-        
-        # Input checking
-        _checks.is_mat(z, "z")
-        if z.shape[0] != self.p:
-            raise ValueError(f"z should have size {self.p} along axis 0, but is of shape {z.shape} instead.")
-
-        if u is None:
-            update_with_input = False
-        elif not(self.input_allowed):
-            raise RuntimeError("The filter does not accept input.")
-        else:
-            _checks.is_mat(u, "u")
-            if u.shape[0] != self.m:
-                raise ValueError(f"u should have size {self.m} along axis 0, but is of shape {u.shape} instead.")
-            update_with_input = True
-
-            if z.shape[1] != u.shape[1]:
-                raise ValueError(f"z, and u should have the same size along axis 1, but are of shapes {z.shape} and {u.shape} respectively.")
-
-        xhat = np.zeros((self.n, z.shape[1]))
-        P = np.zeros((self.n, self.n, z.shape[1]))
-
-        if update_with_input:
-            for i in np.arange(z.shape[1]):
-                res_upd_i = self.predict_update(z[:, i], u=u[:, i])
-                xhat[:, i] = res_upd_i[0]
-                P[:, :, i] = res_upd_i[1]
-        else:
-            for i in np.arange(z.shape[1]):
-                res_upd_i = self.predict_update(z[:, i])
-                xhat[:, i] = res_upd_i[0]
-                P[:, :, i] = res_upd_i[1]
-
-        return (xhat, P)
-
-    def _predict_z(self, z):
-        # no input checking --> faster
-        return
-
-    def _predict_zu(self, z, u):
-        # no input checking --> faster
-        return
-
-    def predict(self, z, u=None):
-        # input checking + call _update_z() or _update_zu()
-        # support single and mulitple observations
-        return
-
-    # Change predict_update() to so that it uses other functions
-    # and we can remove predict_update_arr()
 
 
 #####################
