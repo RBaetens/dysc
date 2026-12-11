@@ -1,5 +1,6 @@
 import numpy as np
 from scipy.integrate import solve_ivp
+from scipy.differentiate import jacobian
 
 from . import _checks
 from .dynamical_systems import _BaseLinearSystem, DiscreteLinearSystem, ContinuousLinearSystem, _BaseNonlinearSystem, DiscreteNonlinearSystem, ContinuousNonlinearSystem
@@ -363,6 +364,30 @@ class _BaseKalmanFilter():
         return (xhat, P)
 
     def predict_update(self, z, u=None):
+        """Executes full iterations of the Kalman filter, first the 
+        predict step, then the update step. Repeated if z is an array 
+        of multiple observations. This function is what you need 
+        99% of the time when you want to use a Kalman filter.
+        
+        ### Parameters
+        - z: array
+
+            The observation(s). Should be of shape (p, ) or (p, n_obs), 
+            with n_obs the amount of observations.
+        
+        - u: None or array (Optional)
+
+            The corresponding input, if applicable. Should be of 
+            shape (m, ) or (m, n_obs). Default is None. 
+        
+        ### Returns
+        - res: tuple
+
+            (xhat, P), sequence of estimated states and corresponding 
+            error covariance matrix estimates. Of shapes (n, n_obs) and 
+            (n, n, n_obs).
+        """
+
         # Run checks
         n_obs, _, with_input = self._check_filter(z, u, "predict_update")
 
@@ -383,6 +408,7 @@ class _BaseKalmanFilter():
                     xhat[:, i], P[:, :, i] = self._update(z[:, i], u, with_input)
         
         return (xhat, P)
+
 
 ##################
 # LINEAR SYSTEMS #
@@ -515,6 +541,12 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
         Current estimate of the error covariance.
     """
 
+    def __init__(self, system, xhat0=None, P0=None, periodic_variables=None):
+        super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
+
+        if not isinstance(system, DiscreteLinearSystem):
+            raise TypeError(f"system should be of type DiscreteLinearSystem but is of type {type(system)} instead.")
+
     def __str__(self):
         return "DiscreteRegularKalmanFilter for the system below.\n" + self.system_string
 
@@ -546,7 +578,7 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
         z(t) = H x(t) + D u(t) + v(t)
     
     ### Parameters
-    - system: DiscreteLinearSystem
+    - system: ContinuousLinearSystem
 
         System for which the Kalman filter is built.
 
@@ -590,6 +622,9 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
     def __init__(self, system, dt, xhat0=None, P0=None, periodic_variables=None, num=10):
         super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
 
+        if not isinstance(system, ContinuousLinearSystem):
+            raise TypeError(f"system should be of type ContinuousLinearSystem but is of type {type(system)} instead.")
+        
         _checks.is_strict_pos_int(num, "num")
         self.num = num
         _checks.is_strict_pos_num(dt, "dt")
@@ -654,162 +689,433 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
 # NONLINEAR SYSTEMS #
 #####################
 
-# class ExtendedKalmanFilter():
-#     def __init__(self, f, F, W, n, V, p, dt, x=None, P=None, num=10):
-#         self.f = f
-#         self.F = F
-#         self.W = W
-#         self.n = n
-#         self.V = V
-#         self.p = p
-#         self.dt = dt
-#         self.time_arr = np.linspace(0, self.dt, num=num, endpoint=True)
-#         if not(x is None):
-#             self.x = x
-#             self.P = P
-#             self.ready = True
-#         else:
-#             self.x = None
-#             self.P = None
-#             self.ready = False
-#         return
-    
-#     def set_state(self, x):
-#         self.x = x
-#         return
-    
-#     def get_state(self):
-#         return self.x
+class _BaseExtendedKalmanFilter(_BaseKalmanFilter):
+    """Base class for extended Kalman filters. 
+    The discrete and continuous filter share the same 
+    update equations and most of the __init__() function. 
+    """
 
-#     def set_P(self, P):
-#         self.P = P
-#         return
-    
-#     def get_P(self):
-#         return self.P
-    
-#     def update(self, z):
-#         if self.ready:
-#             # Predict step
-#             def f_ivp(t, x):
-#                 return self.f(x)
-#             ivp_res = solve_ivp(f_ivp, (0, self.dt), self.x, t_eval=self.time_arr)
-#             if ivp_res.status == 0:
-#                 x = ivp_res.y
-#             else:
-#                 raise RuntimeError("scipy.integrate.solve_ivp failed during update step for x")
-#             x_pred = x[:, -1]
+    def __init__(self, system, F=None, H=None, xhat0=None, P0=None, periodic_variables=None):
+        # Check system and assign derived attributes
+        if not isinstance(system, _BaseNonlinearSystem):
+            raise TypeError(f"'system' should be a linear system, but is of type {type(system)} instead.")
+        if not system.output_allowed:
+            raise ValueError(f"'system' does not generate output/measurements (z), only states (x).")
+        if not (system.process_noise or system.observation_noise):
+            raise ValueError(f"'system' does not contain any noise processes.")
+
+        self.f, self.w, self.h, self.v = system.f, system.w, system.h, system.v
+        self.n, self.m, self.p = system.n, system.m, system.p
+        self.process_noise, self.observation_noise = system.process_noise, system.observation_noise
+        self.input_allowed, self.h_input_allowed = system.input_allowed, system.h_input_allowed
+        self.system_string = str(system)
+
+        ### F
+        # F not known as a function of the state (and input) so calculate numerically every iteration
+        if F is None:
+            if self.input_allowed:
+                def F_func(x, u):
+                    func = lambda y: self.f(y, u)
+                    return jacobian(func, x).df
+            else:
+                def F_func(x):
+                    return jacobian(self.f, x).df
+            self.F = F_func
+
+        # F is known: check shape of input and output
+        else:
+            if not callable(F):
+                raise TypeError(f"F should be callable but is of type {type(F)} instead.")
+            F_argcount = F.__code__.co_argcount
+
+            if self.input_allowed:
+                if F_argcount != 2:
+                    raise ValueError(f"F should take two arguments, x and u, but takes {F_argcount} arguments instead.")
+                dummy_state = np.zeros(self.n)
+                dummy_input = np.zeros(self.m)
+                try:
+                    dummy_result = F(dummy_state, dummy_input)
+                except:
+                    raise RuntimeError(f"F should take arrays of shape ({self.n}, ) and ({self.m}, ) as its first and second argument.")
             
-#             def P_ivp(t, P):
-#                 xt = x[:, np.argmax(self.time_arr >= t)]
-#                 Ft = self.F(xt)
-#                 res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.W
-#                 return res.flatten()
-#             ivp_res = solve_ivp(P_ivp, (0, self.dt), self.P.flatten(), t_eval=self.time_arr)
-#             if ivp_res.status == 0:
-#                 P = ivp_res.y
-#             else:
-#                 raise RuntimeError("scipy.integrate.solve_ivp failed during update step for P")
-#             P_pred = P[:, -1].reshape((self.n, self.n))
-
-#             # Update step
-#             K = P_pred @ np.linalg.inv(P_pred + self.V)
-#             x_upd = x_pred + (K @ (z - x_pred).reshape((-1, 1))).flatten()
-#             P_upd = (np.eye(self.n) - K) @ P_pred
-
-#             self.x = x_upd
-#             self.P = P_upd
-
-#         else:
-#             self.x = z
-#             self.P = self.V
-#             self.ready = True
+            else:
+                if F_argcount != 1:
+                    raise ValueError(f"F should take one arguments, x, but takes {F_argcount} arguments instead.")
+                dummy_state = np.zeros(self.n)
+                try:
+                    dummy_result = F(dummy_state)
+                except:
+                    raise RuntimeError(f"F should take an array of shape ({self.n}, ) as its only argument.")
+                
+            if not isinstance(dummy_result, np.ndarray):
+                raise ValueError(f"F should return a numpy array, but returns type {type(dummy_result)} instead.")
+            if dummy_result.shape != (self.n, self.n):
+                raise ValueError(f"F should return arrays of shape ({self.n}, {self.n}) but returns shape {dummy_result.shape} instead.")
             
-#         return
-    
-#     def filter_arr(self, z_arr):
-#         state_arr = np.zeros(z_arr.shape)
-#         for i in np.arange(z_arr.shape[0]):
-#             self.update(z_arr[i])
-#             state_arr[i] = self.get_state().flatten()
-#         return state_arr
+            self.F = F
 
-# class RelaxedExtendedKalmanFilter():
-#     def __init__(self, f, F, W, n, V, p, dt, x=None, P=None, num=10):
-#         self.f = f
-#         self.F = F
-#         self.W = W
-#         self.n = n
-#         self.V = V
-#         self.p = p
-#         self.dt = dt
-#         self.time_arr = np.linspace(0, self.dt, num=num, endpoint=True)
-#         if not(x is None):
-#             self.x = x
-#             self.P = P
-#             self.ready = True
-#         else:
-#             self.x = None
-#             self.P = None
-#             self.ready = False
-#         return
-    
-#     def set_state(self, x):
-#         self.x = x
-#         return
-    
-#     def get_state(self):
-#         return self.x
+        ### H
+        # H not known as a function of the state (and input) so calculate numerically every iteration
+        if H is None:
+            if self.h_input_allowed:
+                def H_func(x, u):
+                    func = lambda y: self.h(y, u)
+                    return jacobian(func, x).df
+            else:
+                def H_func(x):
+                    return jacobian(self.h, x).df
+            self.H = H_func
 
-#     def set_P(self, P):
-#         self.P = P
-#         return
-    
-#     def get_P(self):
-#         return self.P
-    
-#     def update(self, z):
-#         if self.ready:
-#             # Predict step
-#             def f_ivp(t, x):
-#                 return self.f(x)
-#             ivp_res = solve_ivp(f_ivp, (0, self.dt), self.x, t_eval=self.time_arr)
-#             if ivp_res.status == 0:
-#                 x = ivp_res.y
-#             else:
-#                 raise RuntimeError("scipy.integrate.solve_ivp failed during update step for x")
-#             x_pred = x[:, -1]
+        # H is known: check shape of input and output
+        else:
+            if not callable(H):
+                raise TypeError(f"H should be callable but is of type {type(H)} instead.")
+            H_argcount = H.__code__.co_argcount
+
+            if self.h_input_allowed:
+                if H_argcount != 2:
+                    raise ValueError(f"H should take two arguments, x and u, but takes {H_argcount} arguments instead.")
+                dummy_state = np.zeros(self.n)
+                dummy_input = np.zeros(self.m)
+                try:
+                    dummy_result = H(dummy_state, dummy_input)
+                except:
+                    raise RuntimeError(f"H should take arrays of shape ({self.n}, ) and ({self.m}, ) as its first and second argument.")
             
-#             def P_ivp(t, P):
-#                 xt = x[:, np.argmax(self.time_arr >= t)]
-#                 Ft = self.F(xt)
-#                 res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.W(xt)
-#                 return res.flatten()
-#             ivp_res = solve_ivp(P_ivp, (0, self.dt), self.P.flatten(), t_eval=self.time_arr)
-#             if ivp_res.status == 0:
-#                 P = ivp_res.y
-#             else:
-#                 raise RuntimeError("scipy.integrate.solve_ivp failed during update step for P")
-#             P_pred = P[:, -1].reshape((self.n, self.n))
-
-#             # Update step
-#             K = P_pred @ np.linalg.inv(P_pred + self.V(x_pred))
-#             x_upd = x_pred + (K @ (z - x_pred).reshape((-1, 1))).flatten()
-#             P_upd = (np.eye(self.n) - K) @ P_pred
-
-#             self.x = x_upd
-#             self.P = P_upd
-
-#         else:
-#             self.x = z
-#             self.P = self.V(z)
-#             self.ready = True
+            else:
+                if H_argcount != 1:
+                    raise ValueError(f"H should take one arguments, x, but takes {H_argcount} arguments instead.")
+                dummy_state = np.zeros(self.n)
+                try:
+                    dummy_result = H(dummy_state)
+                except:
+                    raise RuntimeError(f"H should take an array of shape ({self.n}, ) as its only argument.")
+                
+            if not isinstance(dummy_result, np.ndarray):
+                raise ValueError(f"H should return a numpy array, but returns type {type(dummy_result)} instead.")
+            if dummy_result.shape != (self.p, self.n):
+                raise ValueError(f"H should return arrays of shape ({self.p}, {self.n}) but returns shape {dummy_result.shape} instead.")
             
-#         return
+            self.H = H
+
+        # Get noise covariances
+        if self.process_noise:
+            if self.w.is_state_dependent:
+                self.Q = self.w.get_cov
+            else:
+                if hasattr(self.w, "cov"):
+                    self.Q = self.w.cov
+                else:
+                    samples = self.w.sample(k=10000)
+                    self.Q = np.cov(samples)
+        else:
+            self.Q = None
+
+        if self.observation_noise:
+            if self.v.is_state_dependent:
+                self.R = self.v.get_cov
+            else:
+                if hasattr(self.v, "cov"):
+                    self.R = self.v.cov
+                else:
+                    samples = self.v.sample(k=10000)
+                    self.R = np.cov(samples)
+        else:
+            self.R = None
+
+        # Initial estimates
+        super().__init__(xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
+
+        return
+
+    def _update(self, z, u, with_input):
+        """Performs one update iteration. See predict_update() or 
+        update() for more info.
+        """
+
+        # Get the right H
+        if self.h_input_allowed and with_input:
+            H = self.H(self.xhat, u)
+        elif self.h_input_allowed:
+            H = self.H(self.xhat, np.zeros(self.m))
+        else:
+            H = self.H(self.xhat)
+
+        # Update P and K
+        if self.observation_noise:
+            if self.v.is_state_dependent:
+                R = self.R(self.xhat)
+                K = self.P @ H.transpose() @ np.linalg.inv(H @ self.P @ H.transpose() + R)
+                A = np.eye(self.n) - K @ H
+                self.P = A @ self.P @ A.transpose() + K @ R @ K.transpose()
+            else:
+                K = self.P @ H.transpose() @ np.linalg.inv(H @ self.P @ H.transpose() + self.R)
+                A = np.eye(self.n) - K @ H
+                self.P = A @ self.P @ A.transpose() + K @ self.R @ K.transpose()
+        else:
+            K = self.P @ H.transpose() @ np.linalg.inv(H @ self.P @ H.transpose())
+            A = np.eye(self.n) - K @ H
+            self.P = A @ self.P @ A.transpose()
+
+        # 'Untruncate' the observation
+        if self.is_periodic:
+            z = _untruncate_observation(z, self.xhat, self._low, self._high)
+
+        # Update state estimate
+        if with_input and self.h_input_allowed:
+            self.xhat = (self.xhat.reshape((-1, 1)) + K @ (z.reshape((-1, 1)) - self.h(self.xhat, u).reshape((-1, 1)))).flatten()
+        elif self.h_input_allowed:
+            self.xhat = (self.xhat.reshape((-1, 1)) + K @ (z.reshape((-1, 1)) - self.h(self.xhat, np.zeros(self.m)).reshape((-1, 1)))).flatten()
+        else:
+            self.xhat = (self.xhat.reshape((-1, 1)) + K @ (z.reshape((-1, 1)) - self.h(self.xhat).reshape((-1, 1)))).flatten()
+
+        # Truncate state
+        if self.is_periodic:
+            self.xhat = _truncate_state(self.xhat, self._low, self._high)
+
+        return (self.xhat, self.P)
+
+class DiscreteExtendedKalmanFilter(_BaseExtendedKalmanFilter):
+    """Implementation of a Kalman filter for dynamical systems 
+    obeying the following equations: 
+
+        x_k = f(x_k-1, u_k-1) + w_k-1
+        z_k = h(x_k, u_k) + v_k
     
-#     def filter_arr(self, z_arr):
-#         state_arr = np.zeros(z_arr.shape)
-#         for i in np.arange(z_arr.shape[0]):
-#             self.update(z_arr[i])
-#             state_arr[i] = self.get_state().flatten()
-#         return state_arr
+    ### Parameters
+    - system: DiscreteNonlinearSystem
+
+        System for which the Kalman filter is built.
+    
+    - xhat0: None or array (Optional)
+
+        Initial estimate for the state.
+
+    - P0: None or array (Optional)
+
+        Initial estimate for the error covariance.
+    
+    - periodic_variables: None or dict (Optional)
+
+        If not None, the filter assumes some variables are 
+        periodic. The dictionary should have indices of the 
+        state as keys, specifying which variables are periodic. 
+        The values are the interval (array_like of size 2) 
+        specifying the domain to which the variables are 
+        constrained. Default is None.
+    
+    ### Attributes
+    - xhat: None or array
+
+        Current estimate of the state.
+
+    - P: None or array
+
+        Current estimate of the error covariance.
+    """
+
+    def __init__(self, system, xhat0=None, P0=None, periodic_variables=None):
+        super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
+
+        if not isinstance(system, DiscreteNonlinearSystem):
+            raise TypeError(f"system should be of type DiscreteNonlinearSystem but is of type {type(system)} instead.")
+
+        return
+
+    def __str__(self):
+        return "DiscreteExtendedKalmanFilter for the system below.\n" + self.system_string
+    
+    def _predict(self, u, with_input):
+        """Performs one predict iteration. See predict_update() or 
+        predict() for more info.
+        """
+
+        # Get the right F, then propagate state
+        if self.input_allowed and with_input:
+            F = self.F(self.xhat, u)
+            self.xhat = self.f(self.xhat, u)
+        elif self.input_allowed:
+            F = self.F(self.xhat, np.zeros(self.m))
+            self.xhat = self.f(self.xhat, np.zeros(self.m))
+        else:
+            F = self.F(self.xhat)
+            self.xhat = self.f(self.xhat)
+
+        # P
+        if self.process_noise:
+            if self.w.is_state_dependent:
+                self.P = F @ self.P @ F.transpose() + self.Q(self.xhat)
+            else:
+                self.P = F @ self.P @ F.transpose() + self.Q
+        else:
+            self.P = F @ self.P @ F.transpose()
+
+        return (self.xhat, self.P)
+
+class ContinuousExtendedKalmanFilter(_BaseExtendedKalmanFilter):
+    """Implementation of a Kalman filter for dynamical systems 
+    obeying the following equations: 
+
+        x' = f(x(t), u(t)) + w(t)
+        z(t) = h(x(t), u(t)) + v(t)
+    
+    ### Parameters
+    - system: ContinuousNonlinearSystem
+
+        System for which the Kalman filter is built.
+
+    - dt: float
+
+        Sampling time for which the filter is constructed.
+    
+    - xhat0: None or array (Optional)
+
+        Initial estimate for the state.
+
+    - P0: None or array (Optional)
+
+        Initial estimate for the error covariance.
+    
+    - periodic_variables: None or dict (Optional)
+
+        If not None, the filter assumes some variables are 
+        periodic. The dictionary should have indices of the 
+        state as keys, specifying which variables are periodic. 
+        The values are the interval (array_like of size 2) 
+        specifying the domain to which the variables are 
+        constrained. Default is None.
+    
+    - num: int (Optional)
+
+        Amount of points to evaluate the solution of 
+        scipy.solve_ivp() for. Higher increases precision 
+        and computation time. Default is 10.
+    
+    ### Attributes
+    - xhat: None or array
+
+        Current estimate of the state.
+
+    - P: None or array
+
+        Current estimate of the error covariance.
+    """
+
+    def __init__(self, system, dt, xhat0=None, P0=None, periodic_variables=None, num=10):
+        super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
+
+        if not isinstance(system, ContinuousNonlinearSystem):
+            raise TypeError(f"system should be of type ContinuousNonlinearSystem but is of type {type(system)} instead.")
+
+        _checks.is_strict_pos_int(num, "num")
+        self.num = num
+        _checks.is_strict_pos_num(dt, "dt")
+        self.dt = dt
+        self.t_eval = np.linspace(0, dt, num=num)
+
+        return
+    
+    def __str__(self):
+        return "ContinuousExtendedKalmanFilter for the system below.\n" + self.system_string
+    
+    def _predict(self, u, with_input):
+        """Performs one predict iteration. See predict_update() or 
+        predict() for more info.
+        """
+        
+        # xhat
+        if self.input_allowed and with_input:
+            def f_ivp(t, x):
+                return self.f(x, u)
+        elif self.input_allowed:
+            def f_ivp(t, x):
+                return self.f(x, np.zeros(self.m))
+        else:
+            def f_ivp(t, x):
+                return self.f(x)
+            
+        ivp_res = solve_ivp(f_ivp, (0, self.dt), self.xhat, t_eval=self.t_eval)
+
+        if ivp_res.status == 0:
+            x = ivp_res.y
+        else:
+            raise RuntimeError("scipy.integrate.solve_ivp failed during predict step for x")
+        self.xhat = x[:, -1]
+
+        # P
+        # This section is disgusting (nine options to define P_ivp).
+        # Fix by calculating array of Fs corresponding to the array 
+        # of states x, before defining P_ivp. Should also lead to 
+        # significant speed boost (evaluation of self.F() outside of solve_ivp()).
+        if self.process_noise:
+            if self.w.is_state_dependent:
+                if self.input_allowed and with_input:
+                    def P_ivp(t, P):
+                        xt = x[:, np.argmax(self.t_eval >= t)]
+                        Ft = self.F(xt, u)
+                        Qt = self.Q(xt)
+                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + Qt
+                        return res.flatten()
+                elif self.input_allowed:
+                    def P_ivp(t, P):
+                        xt = x[:, np.argmax(self.t_eval >= t)]
+                        Ft = self.F(xt, np.zeros(self.m))
+                        Qt = self.Q(xt)
+                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + Qt
+                        return res.flatten()
+                else:
+                    def P_ivp(t, P):
+                        xt = x[:, np.argmax(self.t_eval >= t)]
+                        Ft = self.F(xt)
+                        Qt = self.Q(xt)
+                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + Qt
+                        return res.flatten()
+            else:
+                if self.input_allowed and with_input:
+                    def P_ivp(t, P):
+                        xt = x[:, np.argmax(self.t_eval >= t)]
+                        Ft = self.F(xt, u)
+                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.Q
+                        return res.flatten()
+                elif self.input_allowed:
+                    def P_ivp(t, P):
+                        xt = x[:, np.argmax(self.t_eval >= t)]
+                        Ft = self.F(xt, np.zeros(self.m))
+                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.Q
+                        return res.flatten()
+                else:
+                    def P_ivp(t, P):
+                        xt = x[:, np.argmax(self.t_eval >= t)]
+                        Ft = self.F(xt)
+                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.Q
+                        return res.flatten()
+        else:
+            if self.input_allowed and with_input:
+                def P_ivp(t, P):
+                    xt = x[:, np.argmax(self.t_eval >= t)]
+                    Ft = self.F(xt, u)
+                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose())
+                    return res.flatten()
+            elif self.input_allowed:
+                def P_ivp(t, P):
+                    xt = x[:, np.argmax(self.t_eval >= t)]
+                    Ft = self.F(xt, np.zeros(self.m))
+                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose())
+                    return res.flatten()
+            else:
+                def P_ivp(t, P):
+                    xt = x[:, np.argmax(self.t_eval >= t)]
+                    Ft = self.F(xt)
+                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose())
+                    return res.flatten()
+        
+        ivp_res = solve_ivp(P_ivp, (0, self.dt), self.P.flatten(), t_eval=self.t_eval)
+
+        if ivp_res.status == 0:
+            P = ivp_res.y
+        else:
+            raise RuntimeError("scipy.integrate.solve_ivp failed during predict step for P")
+        self.P = P[:, -1].reshape((self.n, self.n))
+
+        return (self.xhat, self.P)
+

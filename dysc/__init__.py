@@ -1,4 +1,4 @@
 from .dynamical_systems import DiscreteLinearSystem, DiscreteNonlinearSystem, ContinuousLinearSystem, ContinuousNonlinearSystem
 from .noise import StationaryGaussianWhiteNoise, StationaryUniformWhiteNoise, ShotNoise, StateDependentGaussianWhiteNoise
-from .state_estimators import DiscreteRegularKalmanFilter, ContinuousRegularKalmanFilter
+from .state_estimators import DiscreteRegularKalmanFilter, ContinuousRegularKalmanFilter, DiscreteExtendedKalmanFilter, ContinuousExtendedKalmanFilter
 from .ml_models import KnnErrors
