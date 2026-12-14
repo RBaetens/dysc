@@ -660,9 +660,12 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
         # P
         if self.process_noise:
             if self.w.is_state_dependent:
+                Q_arr = np.zeros((self.num, self.n, self.n))
+                for i in np.arange(self.num):
+                    Q_arr[i, :, :] = self.Q(x[:, i])
+
                 def P_ivp(t, P):
-                    xt = x[:, np.argmax(self.t_eval >= t)]
-                    Qt = self.Q(xt)
+                    Qt = Q_arr[np.argmax(self.t_eval >= t), :, :]
                     res = (self.F @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ self.F.transpose()) + Qt
                     return res.flatten()
             else:
@@ -711,7 +714,7 @@ class _BaseExtendedKalmanFilter(_BaseKalmanFilter):
         self.system_string = str(system)
 
         ### F
-        # F not known as a function of the state (and input) so calculate numerically every iteration
+        # F not known as a function of the state (and input) so calculate numerically every iteration, slow!!!
         if F is None:
             if self.input_allowed:
                 def F_func(x, u):
@@ -755,7 +758,7 @@ class _BaseExtendedKalmanFilter(_BaseKalmanFilter):
             self.F = F
 
         ### H
-        # H not known as a function of the state (and input) so calculate numerically every iteration
+        # H not known as a function of the state (and input) so calculate numerically every iteration, slow!!!
         if H is None:
             if self.h_input_allowed:
                 def H_func(x, u):
@@ -886,6 +889,20 @@ class DiscreteExtendedKalmanFilter(_BaseExtendedKalmanFilter):
     - system: DiscreteNonlinearSystem
 
         System for which the Kalman filter is built.
+
+    - F: None | callable (Optional)
+
+        If None, the jacobian, F, of the dynamics, f, is 
+        calculated numerically every iteration. This is slow. 
+        If provided, it should return the jacobian of f as a 
+        function of the state (and the input). Default is None.
+
+    - H: None | callable (Optional)
+    
+        If None, the jacobian, H, of the observation function, h, is 
+        calculated numerically every iteration. This is slow. 
+        If provided, it should return the jacobian of h as a 
+        function of the state (and the input). Default is None.
     
     - xhat0: None or array (Optional)
 
@@ -914,8 +931,8 @@ class DiscreteExtendedKalmanFilter(_BaseExtendedKalmanFilter):
         Current estimate of the error covariance.
     """
 
-    def __init__(self, system, xhat0=None, P0=None, periodic_variables=None):
-        super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
+    def __init__(self, system, F=None, H=None, xhat0=None, P0=None, periodic_variables=None):
+        super().__init__(system, F=F, H=H, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
 
         if not isinstance(system, DiscreteNonlinearSystem):
             raise TypeError(f"system should be of type DiscreteNonlinearSystem but is of type {type(system)} instead.")
@@ -968,6 +985,20 @@ class ContinuousExtendedKalmanFilter(_BaseExtendedKalmanFilter):
 
         Sampling time for which the filter is constructed.
     
+    - F: None | callable (Optional)
+    
+        If None, the jacobian, F, of the dynamics, f, is 
+        calculated numerically every iteration. This is slow. 
+        If provided, it should return the jacobian of f as a 
+        function of the state (and the input). Default is None.
+
+    - H: None | callable (Optional)
+    
+        If None, the jacobian, H, of the observation function, h, is 
+        calculated numerically every iteration. This is slow. 
+        If provided, it should return the jacobian of h as a 
+        function of the state (and the input). Default is None.
+    
     - xhat0: None or array (Optional)
 
         Initial estimate for the state.
@@ -1001,8 +1032,8 @@ class ContinuousExtendedKalmanFilter(_BaseExtendedKalmanFilter):
         Current estimate of the error covariance.
     """
 
-    def __init__(self, system, dt, xhat0=None, P0=None, periodic_variables=None, num=10):
-        super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
+    def __init__(self, system, dt, F=None, H=None, xhat0=None, P0=None, periodic_variables=None, num=10):
+        super().__init__(system, F=F, H=H, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
 
         if not isinstance(system, ContinuousNonlinearSystem):
             raise TypeError(f"system should be of type ContinuousNonlinearSystem but is of type {type(system)} instead.")
@@ -1042,72 +1073,43 @@ class ContinuousExtendedKalmanFilter(_BaseExtendedKalmanFilter):
             raise RuntimeError("scipy.integrate.solve_ivp failed during predict step for x")
         self.xhat = x[:, -1]
 
+        # F
+        F_arr = np.zeros((self.num, self.n, self.n))
+        if self.input_allowed and with_input:
+            for i in np.arange(self.num):
+                F_arr[i, :, :] = self.F(x[:, i], u)
+        elif self.input_allowed:
+            for i in np.arange(self.num):
+                F_arr[i, :, :] = self.F(x[:, i], np.zeros(self.m))
+        else:
+            for i in np.arange(self.num):
+                F_arr[i, :, :] = self.F(x[:, i])
+
         # P
-        # This section is disgusting (nine options to define P_ivp).
-        # Fix by calculating array of Fs corresponding to the array 
-        # of states x, before defining P_ivp. Should also lead to 
-        # significant speed boost (evaluation of self.F() outside of solve_ivp()).
         if self.process_noise:
             if self.w.is_state_dependent:
-                if self.input_allowed and with_input:
-                    def P_ivp(t, P):
-                        xt = x[:, np.argmax(self.t_eval >= t)]
-                        Ft = self.F(xt, u)
-                        Qt = self.Q(xt)
-                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + Qt
-                        return res.flatten()
-                elif self.input_allowed:
-                    def P_ivp(t, P):
-                        xt = x[:, np.argmax(self.t_eval >= t)]
-                        Ft = self.F(xt, np.zeros(self.m))
-                        Qt = self.Q(xt)
-                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + Qt
-                        return res.flatten()
-                else:
-                    def P_ivp(t, P):
-                        xt = x[:, np.argmax(self.t_eval >= t)]
-                        Ft = self.F(xt)
-                        Qt = self.Q(xt)
-                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + Qt
-                        return res.flatten()
+                Q_arr = np.zeros((self.num, self.n, self.n))
+                for i in np.arange(self.num):
+                    Q_arr[i, :, :] = self.Q(x[:, i])
+
+                def P_ivp(t, P):
+                    t_idx = np.argmax(self.t_eval >= t)
+                    Ft = F_arr[t_idx, :, :]
+                    Qt = Q_arr[t_idx, :, :]
+                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + Qt
+                    return res.flatten()
             else:
-                if self.input_allowed and with_input:
-                    def P_ivp(t, P):
-                        xt = x[:, np.argmax(self.t_eval >= t)]
-                        Ft = self.F(xt, u)
-                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.Q
-                        return res.flatten()
-                elif self.input_allowed:
-                    def P_ivp(t, P):
-                        xt = x[:, np.argmax(self.t_eval >= t)]
-                        Ft = self.F(xt, np.zeros(self.m))
-                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.Q
-                        return res.flatten()
-                else:
-                    def P_ivp(t, P):
-                        xt = x[:, np.argmax(self.t_eval >= t)]
-                        Ft = self.F(xt)
-                        res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.Q
-                        return res.flatten()
+                def P_ivp(t, P):
+                    t_idx = np.argmax(self.t_eval >= t)
+                    Ft = F_arr[t_idx, :, :]
+                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose()) + self.Q
+                    return res.flatten()
         else:
-            if self.input_allowed and with_input:
-                def P_ivp(t, P):
-                    xt = x[:, np.argmax(self.t_eval >= t)]
-                    Ft = self.F(xt, u)
-                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose())
-                    return res.flatten()
-            elif self.input_allowed:
-                def P_ivp(t, P):
-                    xt = x[:, np.argmax(self.t_eval >= t)]
-                    Ft = self.F(xt, np.zeros(self.m))
-                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose())
-                    return res.flatten()
-            else:
-                def P_ivp(t, P):
-                    xt = x[:, np.argmax(self.t_eval >= t)]
-                    Ft = self.F(xt)
-                    res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose())
-                    return res.flatten()
+            def P_ivp(t, P):
+                t_idx = np.argmax(self.t_eval >= t)
+                Ft = F_arr[t_idx, :, :]
+                res = (Ft @ P.reshape((self.n, self.n))) + (P.reshape((self.n, self.n)) @ Ft.transpose())
+                return res.flatten()
         
         ivp_res = solve_ivp(P_ivp, (0, self.dt), self.P.flatten(), t_eval=self.t_eval)
 
