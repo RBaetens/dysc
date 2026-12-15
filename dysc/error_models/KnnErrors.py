@@ -6,8 +6,8 @@ from sklearn.neighbors import NearestNeighbors
 from sklearn.decomposition import PCA
 from sklearn.utils import shuffle
 
-from . import _checks
-from .noise import StateDependentGaussianWhiteNoise, StationaryGaussianWhiteNoise
+from ..utils import checks
+from ..processes import StateDependentGaussianWhiteNoise, StationaryGaussianWhiteNoise
 
 
 class KnnErrors(BaseEstimator):
@@ -47,17 +47,17 @@ class KnnErrors(BaseEstimator):
     """
 
     def __init__(self, k=100, reduce=True, reduction=10, random_state=None):
-        _checks.is_strict_pos_int(k, "k")
+        checks.is_strict_pos_int(k, "k")
         self.k = k
 
-        _checks.is_bool(reduce, "reduce")
+        checks.is_bool(reduce, "reduce")
         self.reduce = reduce
 
-        _checks.is_strict_pos_num(reduction, "reduction")
+        checks.is_strict_pos_num(reduction, "reduction")
         self.reduction = reduction
 
         if not (random_state is None):
-            _checks.is_int(random_state, "random_state")
+            checks.is_int(random_state, "random_state")
         self.random_state = random_state
         self.rng = np.random.default_rng(seed=random_state)
 
@@ -83,8 +83,8 @@ class KnnErrors(BaseEstimator):
         """
 
         # Input checking
-        _checks.is_mat(x, "x")
-        _checks.is_mat(pred, "pred")
+        checks.is_mat(x, "x")
+        checks.is_mat(pred, "pred")
         if x.shape != pred.shape:
             raise ValueError(f"x and pred should have the same shape, but are of shape {x.shape} and {pred.shape}, respectively.")
 
@@ -181,11 +181,11 @@ class KnnErrors(BaseEstimator):
         if not self.is_fitted_:
             raise RuntimeError("KnnErrors is not fitted yet. Call fit before calling predict.")
 
-        _checks.is_mat(x, "x")
+        checks.is_mat(x, "x")
         if x.shape[1] != self.n:
             raise ValueError(f"x should have {self.n} features/columns but is of shape {x.shape} instead.")
 
-        _checks.is_bool(exact, "exact")
+        checks.is_bool(exact, "exact")
 
         # Initialize outputs
         npts = x.shape[0]
@@ -219,7 +219,7 @@ class KnnErrors(BaseEstimator):
         """
 
         # Check input
-        _checks.is_strict_pos_int(max_plot_dim, "max_plot_dim")
+        checks.is_strict_pos_int(max_plot_dim, "max_plot_dim")
         if max_plot_dim > 3:
             max_plot_dim = 3
         plot_dim = min(self.n, max_plot_dim)
@@ -333,11 +333,11 @@ class KnnErrors(BaseEstimator):
         """
 
         # Input checks
-        _checks.is_bool(state_dependent, "state_dependent")
+        checks.is_bool(state_dependent, "state_dependent")
         if not bias in ["ignore", "exact", "extra_cov"]:
             raise ValueError(f"bias should be 'ignore', 'exact' or 'extra_cov' but is {bias} instead.")
         if not (noise_seed is None):
-            _checks.is_int(noise_seed, "noise_seed")
+            checks.is_int(noise_seed, "noise_seed")
 
         if state_dependent:
             # Define mu function/array and cov function
