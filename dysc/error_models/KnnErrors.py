@@ -46,7 +46,12 @@ class KnnErrors(BaseEstimator):
         For reproducibility. Default is None.
     """
 
-    def __init__(self, k=100, reduce=True, reduction=10, random_state=None):
+    def __init__(self, 
+                 k: int = 100, 
+                 reduce: bool = True, 
+                 reduction: float | int = 10, 
+                 random_state: int | None = None):
+        
         checks.is_strict_pos_int(k, "k")
         self.k = k
 
@@ -65,7 +70,8 @@ class KnnErrors(BaseEstimator):
 
         return
 
-    def fit(self, x, pred):
+    def fit(self, x: np.ndarray, pred: np.ndarray):
+
         """Fit the KnnErrors estimator.
 
         ### Parameters
@@ -149,7 +155,7 @@ class KnnErrors(BaseEstimator):
 
         return
 
-    def predict(self, x, exact=False):
+    def predict(self, x: np.ndarray, exact: bool = False) -> tuple[np.ndarray, np.ndarray]:
         """Returns the estimated local bias and covariance of the error 
         near x, where x are samples in the space of the regression targets.
 
@@ -206,7 +212,7 @@ class KnnErrors(BaseEstimator):
 
         return bias_local, cov_local
 
-    def visualize(self, max_plot_dim=3):
+    def visualize(self, max_plot_dim: int = 3):
         """Make a plot of the dependence of the errors on the 
         position of the sample in the space of the regression 
         targets. Makes 1-, 2- or 3-D plots for low dimensional 
@@ -302,7 +308,12 @@ class KnnErrors(BaseEstimator):
 
         return
 
-    def as_noise(self, state_dependent=True, bias="extra_cov", noise_seed=None):
+    def as_noise(self, 
+                 state_dependent: bool = True, 
+                 bias: str = "extra_cov", 
+                 noise_seed: int | None = None
+                 ) -> StationaryGaussianWhiteNoise | StateDependentGaussianWhiteNoise:
+        
         """Return a noise process that mimics the errors made by 
         the regressor.
 

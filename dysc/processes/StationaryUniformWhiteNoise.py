@@ -39,7 +39,12 @@ class StationaryUniformWhiteNoise(BaseWhiteNoise):
         Random number generator used to draw samples.
     """
     
-    def __init__(self, n=1, low=0, high=1, seed=None):
+    def __init__(self, 
+                 n: int = 1, 
+                 low: np.ndarray | float | int = 0, 
+                 high: np.ndarray | float | int = 1, 
+                 seed: int | None = None):
+        
         # Initialize sample size and random number generator
         super().__init__(n=n, seed=seed)
 
@@ -60,7 +65,7 @@ class StationaryUniformWhiteNoise(BaseWhiteNoise):
             self.high = high
         return
 
-    def sample(self, k=1):
+    def sample(self, k: int = 1) -> np.ndarray:
         """Generate k samples of the noise process.
 
         ### Parameters

@@ -8,7 +8,16 @@ from ..processes import BaseNoise
 class _BaseNonlinearSystem(BaseSystem):
     """Base class for nonlinear (continuous and discrete) systems."""
 
-    def __init__(self, f, n, m=None, w=None, h=None, p=None, v=None, x0=None):
+    def __init__(self, 
+                 f: function, 
+                 n: int, 
+                 m: int | None = None, 
+                 w: BaseNoise | None = None, 
+                 h: function | None = None, 
+                 p: int | None = None, 
+                 v: BaseNoise | None = None, 
+                 x0: np.ndarray | None = None):
+        
         super().__init__()
 
         # Handle f

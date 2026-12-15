@@ -8,7 +8,7 @@ class BaseWhiteNoise(BaseNoise):
     np.random.default_rng(). Provides the reset() method.
     """
 
-    def __init__(self, n=1, seed=None):
+    def __init__(self, n: int = 1, seed: int | None = None):
         # _BaseNoise to assign sample array size
         super().__init__(n=n)
 
@@ -20,7 +20,7 @@ class BaseWhiteNoise(BaseNoise):
 
         return
 
-    def reset(self, new_seed=None):
+    def reset(self, new_seed: int | None = None):
         """Reset the random number generator.
 
         ### Parameters

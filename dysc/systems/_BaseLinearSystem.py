@@ -1,3 +1,5 @@
+import numpy as np
+
 from .BaseSystem import BaseSystem
 from ..utils import checks
 from ..processes import BaseNoise
@@ -6,7 +8,15 @@ from ..processes import BaseNoise
 class _BaseLinearSystem(BaseSystem):
     """Base class for linear (continuous and discrete) systems."""
 
-    def __init__(self, F, B=None, w=None, H=None, D=None, v=None, x0=None):
+    def __init__(self, 
+                 F: np.ndarray, 
+                 B: np.ndarray | None = None, 
+                 w: BaseNoise | None = None, 
+                 H: np.ndarray | None = None, 
+                 D: np.ndarray | None = None, 
+                 v: BaseNoise | None = None, 
+                 x0: np.ndarray |None = None):
+        
         super().__init__()
 
         # Handle F

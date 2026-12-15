@@ -106,7 +106,13 @@ class ContinuousLinearSystem(_BaseLinearSystem):
             res = res + "\n\nx = \n" + str(self.x.reshape((-1, 1)))
         return res
 
-    def run(self, T, num=100, u=None, uarr=None, update_state=True):
+    def run(self, 
+            T: float | int, 
+            num: int = 100, 
+            u: function | None = None, 
+            uarr: np.ndarray | None = None, 
+            update_state: bool =True) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        
         """Simulate the dynamical system.
 
         ### Parameters

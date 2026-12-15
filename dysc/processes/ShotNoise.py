@@ -64,7 +64,15 @@ class ShotNoise(BaseWhiteNoise):
     - thresholding: StationaryUniformWhiteNoise
     """
 
-    def __init__(self, n=1, mu_base=0, cov_base=1, mu_shots=0, cov_shots=100, threshold=0.99, seed=None):
+    def __init__(self, 
+                 n: int = 1, 
+                 mu_base: np.ndarray | float | int = 0, 
+                 cov_base: np.ndarray | float | int = 1, 
+                 mu_shots: np.ndarray | float | int = 0, 
+                 cov_shots: np.ndarray | float | int = 100, 
+                 threshold: float = 0.99, 
+                 seed: int | None = None):
+        
         # _BaseRngNoise for n and seed
         super().__init__(n=n, seed=seed)
 
@@ -86,7 +94,7 @@ class ShotNoise(BaseWhiteNoise):
         return
 
     # Have to overwrite reset()
-    def reset(self, new_seed=None):
+    def reset(self, new_seed: int | None = None):
         """Reset the random number generator.
 
         ### Parameters
@@ -102,7 +110,7 @@ class ShotNoise(BaseWhiteNoise):
 
         return
 
-    def sample(self, k=1): 
+    def sample(self, k: int = 1) -> np.ndarray: 
         """Generate k samples of the noise process.
         
         ### Parameters

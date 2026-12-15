@@ -1,4 +1,7 @@
+import numpy as np
+
 from ..utils import checks
+
 
 class BaseSystem():
     """Most fundamental base class for dynamical systems.
@@ -8,7 +11,7 @@ class BaseSystem():
     def __init__(self):
         return
 
-    def get_state(self):
+    def get_state(self) -> np.ndarray:
         """Get the state of the system.
         
         ### Returns
@@ -18,7 +21,7 @@ class BaseSystem():
         """
         return self.x
 
-    def set_state(self, x):
+    def set_state(self, x: np.ndarray):
         """Assign a state to the system.
         
         ### Parameters

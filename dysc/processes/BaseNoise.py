@@ -11,7 +11,7 @@ class BaseNoise():
     True, it should take the state(s) as a second argument.
     """
 
-    def __init__(self, n=1):
+    def __init__(self, n: int = 1):
         checks.is_strict_pos_int(n, "n")
         self.n = n
         self.is_state_dependent = False

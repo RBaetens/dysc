@@ -105,7 +105,12 @@ class DiscreteLinearSystem(_BaseLinearSystem):
 
         return res
 
-    def run(self, k=1, u=None, update_state=True, include_x0=False):
+    def run(self, 
+            k: int = 1, 
+            u: np.ndarray | None = None, 
+            update_state: bool = True, 
+            include_x0: bool = False) -> tuple[np.ndarray, np.ndarray | None]:
+
         """Simulate the dynamical system.
 
         ### Parameters

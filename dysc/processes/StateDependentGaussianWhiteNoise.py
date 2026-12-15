@@ -65,7 +65,12 @@ class StateDependentGaussianWhiteNoise(BaseWhiteNoise):
         Random number generator used to draw samples.
     """
 
-    def __init__(self, n, mu, cov, seed=None):
+    def __init__(self, 
+                 n: int, 
+                 mu: function | np.ndarray, 
+                 cov: function, 
+                 seed: int | None = None):
+
         super().__init__(n=n, seed=seed)
         self.is_state_dependent = True
 
@@ -98,7 +103,7 @@ class StateDependentGaussianWhiteNoise(BaseWhiteNoise):
 
         return
 
-    def sample(self, x, k=1):
+    def sample(self, x: np.ndarray, k: int = 1) -> np.ndarray:
         """Generate k samples of the noise process.
         
         ### Parameters
@@ -160,7 +165,7 @@ class StateDependentGaussianWhiteNoise(BaseWhiteNoise):
 
         return samples
 
-    def get_cov(self, x):
+    def get_cov(self, x: np.ndarray) -> np.ndarray:
         """Get the covariance matrix for a given state.
 
         ### Parameters
@@ -177,7 +182,7 @@ class StateDependentGaussianWhiteNoise(BaseWhiteNoise):
         checks.is_arr_like_size(x, "x", self.n)
         return self.cov(x)
 
-    def get_mu(self, x):
+    def get_mu(self, x: np.ndarray) -> np.ndarray:
         """Get the expected value of the noise for a given state.
 
         ### Parameters
