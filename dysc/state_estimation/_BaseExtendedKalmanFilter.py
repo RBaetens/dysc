@@ -13,7 +13,14 @@ class _BaseExtendedKalmanFilter(BaseKalmanFilter):
     update equations and most of the __init__() function. 
     """
 
-    def __init__(self, system, F=None, H=None, xhat0=None, P0=None, periodic_variables=None):
+    def __init__(self, 
+                 system: _BaseNonlinearSystem, 
+                 F: function | None = None, 
+                 H: function | None = None, 
+                 xhat0: np.ndarray | None = None, 
+                 P0: np.ndarray | None = None, 
+                 periodic_variables: dict | None = None):
+        
         # Check system and assign derived attributes
         if not isinstance(system, _BaseNonlinearSystem):
             raise TypeError(f"'system' should be a linear system, but is of type {type(system)} instead.")
@@ -146,7 +153,7 @@ class _BaseExtendedKalmanFilter(BaseKalmanFilter):
 
         return
 
-    def _update(self, z, u, with_input):
+    def _update(self, z: np.ndarray, u: np.ndarray | None, with_input: bool) -> tuple[np.ndarray, np.ndarray]:
         """Performs one update iteration. See predict_update() or 
         update() for more info.
         """

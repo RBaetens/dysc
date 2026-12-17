@@ -1,3 +1,5 @@
+import numpy as np
+
 from ._BaseRegularKalmanFilter import _BaseRegularKalmanFilter
 from ..systems import DiscreteLinearSystem
 
@@ -41,7 +43,12 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
         Current estimate of the error covariance.
     """
 
-    def __init__(self, system, xhat0=None, P0=None, periodic_variables=None):
+    def __init__(self, 
+                 system: DiscreteLinearSystem, 
+                 xhat0: np.ndarray | None = None, 
+                 P0: np.ndarray | None = None, 
+                 periodic_variables: dict | None = None):
+        
         super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
 
         if not isinstance(system, DiscreteLinearSystem):
@@ -50,7 +57,7 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
     def __str__(self):
         return "DiscreteRegularKalmanFilter for the system below.\n" + self.system_string
 
-    def _predict(self, u, with_input):
+    def _predict(self, u: np.ndarray | None, with_input: bool) -> tuple[np.ndarray, np.ndarray]:
         """Performs one predict iteration. See predict_update() or 
         predict() for more info.
         """

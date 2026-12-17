@@ -1,7 +1,7 @@
 import numpy as np
 
 
-def _truncate_state(x, low, high):
+def _truncate_state(x: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
     """To handle periodic variables in the state.
     Will not work if multiple periods are crossed in 
     one iteration.
@@ -13,7 +13,7 @@ def _truncate_state(x, low, high):
 
     return x
 
-def _untruncate_observation(z, x, low, high):
+def _untruncate_observation(z: np.ndarray, x: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
     """To handle observations of periodic variables 
     in the state. Will not work if multiple periods 
     are crossed in one iteration.

@@ -46,7 +46,11 @@ class BaseKalmanFilter():
         Current estimate of the error covariance.
     """
 
-    def __init__(self, xhat0=None, P0=None, periodic_variables=None):
+    def __init__(self, 
+                 xhat0: np.ndarray | None = None, 
+                 P0: np.ndarray | None = None, 
+                 periodic_variables: dict | None =None):
+        
         if xhat0 is None:
             self.xhat = None
             self.xhat0 = None
@@ -106,7 +110,7 @@ class BaseKalmanFilter():
 
         return
 
-    def get_xhat(self):
+    def get_xhat(self) -> np.ndarray:
         """Getter for the current estimate of the state.
 
         ### Returns:
@@ -116,7 +120,7 @@ class BaseKalmanFilter():
         """
         return self.xhat
     
-    def set_xhat0(self, xhat0):
+    def set_xhat0(self, xhat0: np.ndarray):
         """Set a value for the initial estimate of the state. 
         This also resets the xhat to this value.
 
@@ -138,7 +142,7 @@ class BaseKalmanFilter():
 
         return
 
-    def get_P(self):
+    def get_P(self) -> np.ndarray:
         """Getter for the current estimated error covariance matrix.
         
         ### Returns:
@@ -147,7 +151,7 @@ class BaseKalmanFilter():
             Current estimate of the error covariance matrix."""
         return self.P
     
-    def set_P0(self, P0):
+    def set_P0(self, P0: np.ndarray):
         """Set a value for the initial estimate of the error covariance. 
         This also resets the P to this value.
 
@@ -170,7 +174,7 @@ class BaseKalmanFilter():
             
         return
 
-    def _check_filter(self, z, u, method):
+    def _check_filter(self, z, u, method) -> tuple[int, int, bool]:
         """Does all the checks required before calling predict(), 
         update() or predict_update().
 
@@ -270,7 +274,7 @@ class BaseKalmanFilter():
         
         return n_obs, n_inp, with_input
 
-    def predict(self, u=None, k=1):
+    def predict(self, u: np.ndarray | None = None, k: int = 1) -> tuple[np.ndarray, np.ndarray]:
         """Propagate the filter forward in time for one or 
         more steps. Propagating for multiple steps can be useful 
         when no new observations are available. 
@@ -314,7 +318,7 @@ class BaseKalmanFilter():
         
         return (xhat, P)
 
-    def update(self, z, u=None):
+    def update(self, z: np.ndarray, u: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Update the filter using 1 observation or a sequence of 
         observations. Be careful: this does not propagate the filter 
         forward in time! A sequence would mean multiple independent 
@@ -355,7 +359,7 @@ class BaseKalmanFilter():
         
         return (xhat, P)
 
-    def predict_update(self, z, u=None):
+    def predict_update(self, z: np.ndarray, u: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Executes full iterations of the Kalman filter, first the 
         predict step, then the update step. Repeated if z is an array 
         of multiple observations. This function is what you need 

@@ -55,7 +55,14 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
         Current estimate of the error covariance.
     """
 
-    def __init__(self, system, dt, xhat0=None, P0=None, periodic_variables=None, num=10):
+    def __init__(self, 
+                 system: ContinuousLinearSystem, 
+                 dt: float | int, 
+                 xhat0: np.ndarray | None = None, 
+                 P0: np.ndarray | None = None, 
+                 periodic_variables: dict | None = None, 
+                 num: int = 10):
+        
         super().__init__(system, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
 
         if not isinstance(system, ContinuousLinearSystem):
@@ -72,7 +79,7 @@ class ContinuousRegularKalmanFilter(_BaseRegularKalmanFilter):
     def __str__(self):
         return "ContinuousRegularKalmanFilter for the system below.\n" + self.system_string
 
-    def _predict(self, u, with_input):
+    def _predict(self, u: np.ndarray | None, with_input: bool) -> tuple[np.ndarray, np.ndarray]:
         """Performs one predict iteration. See predict_update() or 
         predict() for more info.
         """

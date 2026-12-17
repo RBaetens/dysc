@@ -57,7 +57,14 @@ class DiscreteExtendedKalmanFilter(_BaseExtendedKalmanFilter):
         Current estimate of the error covariance.
     """
 
-    def __init__(self, system, F=None, H=None, xhat0=None, P0=None, periodic_variables=None):
+    def __init__(self, 
+                 system: DiscreteNonlinearSystem, 
+                 F: function | None = None, 
+                 H: function | None = None, 
+                 xhat0: np.ndarray | None = None, 
+                 P0: np.ndarray | None = None, 
+                 periodic_variables: dict | None = None):
+
         super().__init__(system, F=F, H=H, xhat0=xhat0, P0=P0, periodic_variables=periodic_variables)
 
         if not isinstance(system, DiscreteNonlinearSystem):
@@ -68,7 +75,7 @@ class DiscreteExtendedKalmanFilter(_BaseExtendedKalmanFilter):
     def __str__(self):
         return "DiscreteExtendedKalmanFilter for the system below.\n" + self.system_string
     
-    def _predict(self, u, with_input):
+    def _predict(self, u: np.ndarray | None, with_input: bool) -> tuple[np.ndarray, np.ndarray]:
         """Performs one predict iteration. See predict_update() or 
         predict() for more info.
         """
