@@ -1,4 +1,5 @@
 import numpy as np
+from sklearn.base import BaseEstimator
 
 # Numbers
 def is_num(var, name):
@@ -112,3 +113,16 @@ def is_arr_like_size(arr, name, size):
     if len(arr) != size:
         raise ValueError(f"'{name}' should have length {size} but is of length {len(arr)} instead.")
     return
+
+# Estimators
+def is_fit_predict_estimator(estimator, name):
+    if not isinstance(estimator, BaseEstimator):
+        raise TypeError(f"{name} should be of type BaseEstimator but is of type {type(estimator)} instead.")
+    try:
+        getattr(estimator, "fit")
+    except:
+        raise ValueError(f"{name} does not have a fit() method.")
+    try:
+        getattr(estimator, "predict")
+    except:
+        raise ValueError(f"{name} does not have a predict() method.")
