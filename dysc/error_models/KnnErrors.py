@@ -1,7 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, MetaEstimatorMixin
 from sklearn.neighbors import NearestNeighbors
 from sklearn.decomposition import PCA
 from sklearn.utils import shuffle
@@ -10,7 +10,7 @@ from ..utils import checks
 from ..processes import StateDependentGaussianWhiteNoise, StationaryGaussianWhiteNoise
 
 
-class KnnErrors(BaseEstimator):
+class KnnErrors(MetaEstimatorMixin, BaseEstimator):
     """Provides an object to store errors made by regressors, 
     and associated methods to efficiently retrieve local means 
     and covariances of the errors. Relies on a KNN approach in 
@@ -64,14 +64,10 @@ class KnnErrors(BaseEstimator):
         if not (random_state is None):
             checks.is_int(random_state, "random_state")
         self.random_state = random_state
-        self.rng = np.random.default_rng(seed=random_state)
-
-        self.is_fitted_ = False
 
         return
 
     def fit(self, x: np.ndarray, pred: np.ndarray):
-
         """Fit the KnnErrors estimator.
 
         ### Parameters
@@ -95,33 +91,32 @@ class KnnErrors(BaseEstimator):
             raise ValueError(f"x and pred should have the same shape, but are of shape {x.shape} and {pred.shape}, respectively.")
 
         # Initializing
-        self.npts, self.n = x.shape
-        errors = pred - x
-        self.errors = errors
-        self.states = x
-        self.nn_states = NearestNeighbors(n_neighbors=self.k)
-        self.nn_states.fit(x)
-        self.is_fitted_ = True
+        self.npts_, self.n_ = x.shape
+        self.errors_ = pred - x
+        self.states_ = x
+        self.nn_states_ = NearestNeighbors(n_neighbors=self.k)
+        self.nn_states_.fit(x)
+        self.rng_ = np.random.default_rng(seed=self.random_state)
 
         # Reduction
         if self.reduce:
             # Number of points in reduced NearestNeighbours object
-            self.npts_reduced = int(np.floor(self.npts/self.reduction))
+            self.npts_reduced = int(np.floor(self.npts_/self.reduction))
 
             # Calculate average distance of the k nearest neighbours of each point
-            distances_neighbors, idxs_neighbors = self.nn_states.kneighbors(self.states)
+            distances_neighbors, idxs_neighbors = self.nn_states_.kneighbors(self.states_)
             avg_distance_per_state = np.mean(distances_neighbors, axis=1)
 
             ### Sample npts_reduced points, likelihood of sampling a point is larger for larger average distance
             # Initialize mask, store distances and original indices in one array, initialize part of output
-            mask = np.ones(self.npts, np.bool)
-            dist_idx_arr = np.concat((avg_distance_per_state.reshape((-1, 1)), np.arange(self.npts).reshape((-1, 1))), axis=1)
+            mask = np.ones(self.npts_, np.bool)
+            dist_idx_arr = np.concat((avg_distance_per_state.reshape((-1, 1)), np.arange(self.npts_).reshape((-1, 1))), axis=1)
             drawn_state_idxs = np.zeros(self.npts_reduced, dtype=int)
 
-            random_dists = self.rng.random(self.npts_reduced)
+            random_dists = self.rng_.random(self.npts_reduced)
 
-            self.means_reduced = np.zeros((self.npts_reduced, self.n))
-            self.covs_reduced = np.zeros((self.npts_reduced, self.n, self.n))
+            self.means_reduced_ = np.zeros((self.npts_reduced, self.n_))
+            self.covs_reduced_ = np.zeros((self.npts_reduced, self.n_, self.n_))
 
             for i in np.arange(self.npts_reduced):
                 # Apply mask to make redrawing the same point impossible, normalize to maximum distance
@@ -138,22 +133,24 @@ class KnnErrors(BaseEstimator):
                 drawn_state_idxs[i] = drawn_state_idx
 
                 # Calculate local mean and covariance of the errors for the sampled point and store
-                local_errors = self.errors[idxs_neighbors[drawn_state_idx]]
-                self.means_reduced[i] = np.mean(local_errors, axis=0)
-                self.covs_reduced[i] = np.cov(local_errors, rowvar=False)
+                local_errors = self.errors_[idxs_neighbors[drawn_state_idx]]
+                self.means_reduced_[i] = np.mean(local_errors, axis=0)
+                self.covs_reduced_[i] = np.cov(local_errors, rowvar=False)
 
             # Create reduced NearestNeighbors object and associated attributes now that we know which states to use
-            self.states_reduced = self.states[drawn_state_idxs]
-            self.nn_states_reduced = NearestNeighbors(n_neighbors=1)
-            self.nn_states_reduced.fit(self.states_reduced)
+            self.states_reduced_ = self.states_[drawn_state_idxs]
+            self.nn_states_reduced_ = NearestNeighbors(n_neighbors=1)
+            self.nn_states_reduced_.fit(self.states_reduced_)
             
         else:
-            self.means_reduced = None
-            self.covs_reduced = None
-            self.states_reduced = None
-            self.nn_states_reduced = None
+            self.means_reduced_ = None
+            self.covs_reduced_ = None
+            self.states_reduced_ = None
+            self.nn_states_reduced_ = None
 
-        return
+        self.is_fitted_ = True
+
+        return self
 
     def predict(self, x: np.ndarray, exact: bool = False) -> tuple[np.ndarray, np.ndarray]:
         """Returns the estimated local bias and covariance of the error 
@@ -188,25 +185,25 @@ class KnnErrors(BaseEstimator):
             raise RuntimeError("KnnErrors is not fitted yet. Call fit before calling predict.")
 
         checks.is_mat(x, "x")
-        if x.shape[1] != self.n:
-            raise ValueError(f"x should have {self.n} features/columns but is of shape {x.shape} instead.")
+        if x.shape[1] != self.n_:
+            raise ValueError(f"x should have {self.n_} features/columns but is of shape {x.shape} instead.")
 
         checks.is_bool(exact, "exact")
 
         # Initialize outputs
         npts = x.shape[0]
-        bias_local = np.zeros((npts, self.n))
-        cov_local = np.zeros((npts, self.n, self.n))
+        bias_local = np.zeros((npts, self.n_))
+        cov_local = np.zeros((npts, self.n_, self.n_))
         
         if self.reduce and not(exact):
-            nearest_idxs = self.nn_states_reduced.kneighbors(x, return_distance=False)
+            nearest_idxs = self.nn_states_reduced_.kneighbors(x, return_distance=False)
             for i in np.arange(npts):
-                bias_local[i] = self.means_reduced[nearest_idxs[i, 0]]
-                cov_local[i] = self.covs_reduced[nearest_idxs[i, 0]]
+                bias_local[i] = self.means_reduced_[nearest_idxs[i, 0]]
+                cov_local[i] = self.covs_reduced_[nearest_idxs[i, 0]]
         else:
-            nearest_idxs = self.nn_states.kneighbors(x, return_distance=False)
+            nearest_idxs = self.nn_states_.kneighbors(x, return_distance=False)
             for i in np.arange(npts):
-                nearest_errors = self.errors[nearest_idxs[i]]
+                nearest_errors = self.errors_[nearest_idxs[i]]
                 bias_local[i] = np.mean(nearest_errors, axis=0)
                 cov_local[i] = np.cov(nearest_errors, rowvar=False)
 
@@ -228,13 +225,13 @@ class KnnErrors(BaseEstimator):
         checks.is_strict_pos_int(max_plot_dim, "max_plot_dim")
         if max_plot_dim > 3:
             max_plot_dim = 3
-        plot_dim = min(self.n, max_plot_dim)
+        plot_dim = min(self.n_, max_plot_dim)
 
         # Select states to plot
-        if self.npts > 5000:
-            states_plot = shuffle(self.states, random_state=self.random_state)
+        if self.npts_ > 5000:
+            states_plot = shuffle(self.states_, random_state=self.random_state)
         else:
-            states_plot = self.states
+            states_plot = self.states_
         npts_plot = states_plot.shape[0]
 
         # Find associated covariances
@@ -244,13 +241,13 @@ class KnnErrors(BaseEstimator):
             avg_vars_plot[i] = np.mean(np.diag(covs_plot[i]))
 
         # Perform dimensionality reduction for plotting
-        if (plot_dim == 1) and (self.n > 1):
+        if (plot_dim == 1) and (self.n_ > 1):
             pca = PCA(n_components=1)
             states_plot_pca = pca.fit_transform(states_plot)
-        elif (plot_dim == 2) and (self.n > 2):
+        elif (plot_dim == 2) and (self.n_ > 2):
             pca = PCA(n_components=2)
             states_plot_pca = pca.fit_transform(states_plot)
-        elif (plot_dim == 3) and (self.n > 3):
+        elif (plot_dim == 3) and (self.n_ > 3):
             pca = PCA(n_components=3)
             states_plot_pca = pca.fit_transform(states_plot)
         else:
@@ -279,14 +276,14 @@ class KnnErrors(BaseEstimator):
                                       c=avg_vars_plot, cmap="inferno")
 
         if plot_dim == 1:
-            if self.n > 1:
+            if self.n_ > 1:
                 ax.set_xlabel("axis 0 after PCA")
                 ax.set_ylabel("Variance")
             else:
                 ax.set_xlabel("x")
                 ax.set_ylabel("Variance")
         elif plot_dim == 2:
-            if self.n > 2:
+            if self.n_ > 2:
                 ax.set_xlabel("axis 0 after PCA")
                 ax.set_ylabel("axis 1 after PCA")
             else:
@@ -294,7 +291,7 @@ class KnnErrors(BaseEstimator):
                 ax.set_ylabel("x[1]")
             fig.colorbar(scatter_plot, ax=ax, shrink=0.8, location="right", pad=0.2)
         else:
-            if self.n > 3:
+            if self.n_ > 3:
                 ax.set_xlabel("axis 0 after PCA")
                 ax.set_ylabel("axis 1 after PCA")
                 ax.set_zlabel("axis 2 after PCA")
@@ -353,7 +350,7 @@ class KnnErrors(BaseEstimator):
         if state_dependent:
             # Define mu function/array and cov function
             if bias == "ignore":
-                mu = np.zeros(self.n)
+                mu = np.zeros(self.n_)
                 def cov(x):
                     _, cov_local = self.predict(x.reshape((1, -1)))
                     return cov_local[0]
@@ -365,28 +362,28 @@ class KnnErrors(BaseEstimator):
                     _, cov_local = self.predict(x.reshape((1, -1)))
                     return cov_local[0]
             else:
-                mu = np.zeros(self.n)
+                mu = np.zeros(self.n_)
                 def cov(x):
                     bias_local, cov_local = self.predict(x.reshape((1, -1)))
                     return (cov_local[0] + np.diag(bias_local[0]**2))
 
             # Instantiate process
-            noise_process = StateDependentGaussianWhiteNoise(self.n, mu, cov, seed=noise_seed)
+            noise_process = StateDependentGaussianWhiteNoise(self.n_, mu, cov, seed=noise_seed)
 
         else:
             # Calculate global mean and covariance of the errors
             if bias == "ignore":
-                mu = np.zeros(self.n)
-                cov = np.cov(self.errors, rowvar=False)
+                mu = np.zeros(self.n_)
+                cov = np.cov(self.errors_, rowvar=False)
             elif bias == "exact":
-                mu = np.mean(self.errors, axis=0)
-                cov = np.cov(self.errors, rowvar=False)
+                mu = np.mean(self.errors_, axis=0)
+                cov = np.cov(self.errors_, rowvar=False)
             else:
-                mu = np.zeros(self.n)
-                cov = np.cov(self.errors, rowvar=False) + np.diag(np.mean(self.errors, axis=0)**2)
+                mu = np.zeros(self.n_)
+                cov = np.cov(self.errors_, rowvar=False) + np.diag(np.mean(self.errors_, axis=0)**2)
 
             # Instantiate process
-            noise_process = StationaryGaussianWhiteNoise(n=self.n, mu=mu, cov=cov, seed=noise_seed)
+            noise_process = StationaryGaussianWhiteNoise(n=self.n_, mu=mu, cov=cov, seed=noise_seed)
 
 
         return noise_process
