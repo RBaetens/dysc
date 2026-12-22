@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 from scipy.integrate import solve_ivp
 
@@ -72,8 +74,8 @@ class ContinuousExtendedKalmanFilter(_BaseExtendedKalmanFilter):
     def __init__(self, 
                  system: ContinuousNonlinearSystem, 
                  dt: float | int, 
-                 F: function | None = None, 
-                 H: function | None = None, 
+                 F: Callable | None = None, 
+                 H: Callable | None = None, 
                  xhat0: np.ndarray | None = None, 
                  P0: np.ndarray | None = None, 
                  periodic_variables: dict | None = None, 

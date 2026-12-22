@@ -1,0 +1,28 @@
+{% extends "default/module.html.jinja2" %}
+
+{# Hide the separate constructor entry and attributes without a docstring #}
+{% macro is_public(doc) %}
+    {% if doc.name == "__init__" or (doc.kind == "variable" and not doc.docstring) %}
+    {% else %}
+        {{ default_is_public(doc) }}
+    {% endif %}
+{% endmacro %}
+
+{# Head each class with its constructor signature #}
+{% macro member(doc) %}
+    {% if doc.kind == "class" and "__init__" in doc.members %}
+        {% set init = doc.members["__init__"] %}
+        {{ view_source_state(doc) }}
+        <div class="attr class">
+            <span class="name">{{ doc.qualname }}</span>
+            {{- init.signature_without_self | format_signature(colon=False) | linkify }}
+            {{ view_source_button(doc) }}
+        </div>
+        <a class="headerlink" href="#{{ doc.qualname }}"></a>
+        {{ view_source_code(doc) }}
+        {{ docstring(doc) }}
+        {{ docstring(init) }}
+    {% else %}
+        {{ default_member(doc) }}
+    {% endif %}
+{% endmacro %}

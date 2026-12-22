@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 
 from ._BaseExtendedKalmanFilter import _BaseExtendedKalmanFilter
@@ -59,8 +61,8 @@ class DiscreteExtendedKalmanFilter(_BaseExtendedKalmanFilter):
 
     def __init__(self, 
                  system: DiscreteNonlinearSystem, 
-                 F: function | None = None, 
-                 H: function | None = None, 
+                 F: Callable | None = None, 
+                 H: Callable | None = None, 
                  xhat0: np.ndarray | None = None, 
                  P0: np.ndarray | None = None, 
                  periodic_variables: dict | None = None):

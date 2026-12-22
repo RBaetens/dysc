@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 
 from .BaseSystem import BaseSystem
@@ -9,11 +11,11 @@ class _BaseNonlinearSystem(BaseSystem):
     """Base class for nonlinear (continuous and discrete) systems."""
 
     def __init__(self, 
-                 f: function, 
+                 f: Callable, 
                  n: int, 
                  m: int | None = None, 
                  w: BaseNoise | None = None, 
-                 h: function | None = None, 
+                 h: Callable | None = None, 
                  p: int | None = None, 
                  v: BaseNoise | None = None, 
                  x0: np.ndarray | None = None):

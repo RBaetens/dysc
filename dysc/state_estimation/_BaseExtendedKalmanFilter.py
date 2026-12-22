@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 from scipy.differentiate import jacobian
 
@@ -15,8 +17,8 @@ class _BaseExtendedKalmanFilter(BaseKalmanFilter):
 
     def __init__(self, 
                  system: _BaseNonlinearSystem, 
-                 F: function | None = None, 
-                 H: function | None = None, 
+                 F: Callable | None = None, 
+                 H: Callable | None = None, 
                  xhat0: np.ndarray | None = None, 
                  P0: np.ndarray | None = None, 
                  periodic_variables: dict | None = None):

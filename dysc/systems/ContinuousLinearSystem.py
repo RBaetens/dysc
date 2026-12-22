@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 from scipy.integrate import solve_ivp
 
@@ -109,9 +111,10 @@ class ContinuousLinearSystem(_BaseLinearSystem):
     def run(self, 
             T: float | int, 
             num: int = 100, 
-            u: function | None = None, 
+            u: Callable | None = None, 
             uarr: np.ndarray | None = None, 
             update_state: bool =True) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        
         """Simulate the dynamical system.
 
         ### Parameters

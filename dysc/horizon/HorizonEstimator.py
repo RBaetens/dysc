@@ -1,4 +1,5 @@
 from copy import deepcopy
+from collections.abc import Callable
 
 import numpy as np
 import numpy .typing as npt
@@ -181,7 +182,7 @@ class HorizonEstimator(MetaEstimatorMixin, BaseEstimator):
 
         return y
 
-    def score(self, X: np.ndarray, y: np.ndarray, scoring: function | None = None) -> float:
+    def score(self, X: np.ndarray, y: np.ndarray, scoring: Callable | None = None) -> float:
         """Score the HorizonEstimator. Uses r2_score by default if estimator 
         is a regressor and accuracy_score if estimator is a classifier. 
         The final score is the average of the scores for each element in horizon.
