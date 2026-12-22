@@ -22,44 +22,22 @@ class StateDependentGaussianWhiteNoise(BaseWhiteNoise):
         Number of components of each noise sample. Each sample is a 
         a 1D array of size n.
 
-    - mu: array | callable | None (Optional)
+    - mu: array | Callable
 
-        Can be None only if state_dependent_errors is not None. 
         Expected value or bias of the noise either as an array 
         (if only covariance is state-dependent) or as a function of 
         the state. If as a function: should return a numerical 
         scalar or a 1D array of size n of numerical scalars. 
-        Default is None.
 
-    - cov: callable | None (Optional)
+    - cov: Callable
 
-        Can be None only if state_dependent_errors is not None. 
         Autocovariance of the noise as a function of the state. 
         Should be a strictly positive scalar for n=1 or a square, 
         positive definite matrix for n>1.
-        Default is None.
-    
-    - state_dependent_errors: KnnErrors | ... | None
 
-        Can be None only if mu and cov are not None. 
-        If modeling errors as noise, this way of initializing
-        results in the fastest sampling. So if state_dependent_errors, 
-        mu and cov are all not None, mu and cov are ignored.
-        Default is None. 
-    
-    - bias: "ignore" | "exact" | "extra_cov" (Optional)
-    
-        How to handle the bias when the errors are represented 
-        as noise. "ignore" sets the expected value of the noise 
-        to zero and makes no further changes. "exact" sets the 
-        expected value of the noise (as a function of the state). 
-        "extra_cov" integrates the bias into the covariance matrix 
-        by squaring it and adding it to the diagonal. Default 
-        is "extra_cov".
+    - seed: int | None (Optional)
 
-    - seed: None or int (Optional)
-
-        Seed passed to random number generator. Default is None
+        Seed passed to random number generator. Default is None.
     
     ### Attributes
     - rng: numpy.random.default_rng(seed=seed)
