@@ -1,7 +1,7 @@
 import numpy as np
 from scipy.integrate import solve_ivp
 
-from .utils import _uarr2ut
+from ._utils import _uarr2ut
 from ._BaseLinearSystem import _BaseLinearSystem
 from ..utils import checks
 
@@ -112,7 +112,6 @@ class ContinuousLinearSystem(_BaseLinearSystem):
             u: function | None = None, 
             uarr: np.ndarray | None = None, 
             update_state: bool =True) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
-        
         """Simulate the dynamical system.
 
         ### Parameters
@@ -286,3 +285,8 @@ class ContinuousLinearSystem(_BaseLinearSystem):
             self.x = x[:, -1]
 
         return (t, x, z)
+
+    # For documentation purposes
+    get_state = _BaseLinearSystem.get_state
+
+    set_state = _BaseLinearSystem.set_state

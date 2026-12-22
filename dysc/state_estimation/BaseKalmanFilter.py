@@ -114,7 +114,7 @@ class BaseKalmanFilter():
         """Getter for the current estimate of the state.
 
         ### Returns:
-        xhat: array
+        - xhat: array
 
             Current estimate of the state.
         """

@@ -110,7 +110,6 @@ class DiscreteLinearSystem(_BaseLinearSystem):
             u: np.ndarray | None = None, 
             update_state: bool = True, 
             include_x0: bool = False) -> tuple[np.ndarray, np.ndarray | None]:
-
         """Simulate the dynamical system.
 
         ### Parameters
@@ -290,3 +289,8 @@ class DiscreteLinearSystem(_BaseLinearSystem):
                 self.x = x[:, -1]
 
         return res
+
+    # For documentation purposes
+    get_state = _BaseLinearSystem.get_state
+
+    set_state = _BaseLinearSystem.set_state

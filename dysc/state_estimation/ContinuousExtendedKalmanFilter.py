@@ -166,3 +166,13 @@ class ContinuousExtendedKalmanFilter(_BaseExtendedKalmanFilter):
         self.P = P[:, -1].reshape((self.n, self.n))
 
         return (self.xhat, self.P)
+
+    # For documentation purposes
+    reset = _BaseExtendedKalmanFilter.reset
+    get_xhat = _BaseExtendedKalmanFilter.get_xhat
+    set_xhat0 = _BaseExtendedKalmanFilter.set_xhat0
+    get_P = _BaseExtendedKalmanFilter.get_P
+    set_P0 = _BaseExtendedKalmanFilter.set_P0
+    predict = _BaseExtendedKalmanFilter.predict
+    update = _BaseExtendedKalmanFilter.update
+    predict_update = _BaseExtendedKalmanFilter.predict_update

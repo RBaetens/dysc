@@ -15,9 +15,9 @@ class BaseSystem():
         """Get the state of the system.
         
         ### Returns
-            - self.x: array
+        - self.x: array
 
-                1D numpy array of size n.
+            1D numpy array of size n.
         """
         return self.x
 
@@ -25,9 +25,9 @@ class BaseSystem():
         """Assign a state to the system.
         
         ### Parameters
-            - x: array
+        - x: array
 
-                Should be a 1D numpy array of size n.
+            Should be a 1D numpy array of size n.
         """
 
         # Check and set state

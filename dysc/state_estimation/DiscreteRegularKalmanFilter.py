@@ -76,3 +76,13 @@ class DiscreteRegularKalmanFilter(_BaseRegularKalmanFilter):
             self.P = self.F @ self.P @ self.F.transpose()
 
         return (self.xhat, self.P)
+
+    # For documentation purposes
+    reset = _BaseRegularKalmanFilter.reset
+    get_xhat = _BaseRegularKalmanFilter.get_xhat
+    set_xhat0 = _BaseRegularKalmanFilter.set_xhat0
+    get_P = _BaseRegularKalmanFilter.get_P
+    set_P0 = _BaseRegularKalmanFilter.set_P0
+    predict = _BaseRegularKalmanFilter.predict
+    update = _BaseRegularKalmanFilter.update
+    predict_update = _BaseRegularKalmanFilter.predict_update

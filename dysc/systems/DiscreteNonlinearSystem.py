@@ -107,7 +107,6 @@ class DiscreteNonlinearSystem(_BaseNonlinearSystem):
             u: np.ndarray | None = None, 
             update_state: bool = True, 
             include_x0: bool = False) -> tuple[np.ndarray, np.ndarray | None]:
-
         """Simulate the dynamical system.
         
         ### Parameters
@@ -292,3 +291,8 @@ class DiscreteNonlinearSystem(_BaseNonlinearSystem):
                 self.x = x[:, -1]
 
         return res
+
+    # For documentation purposes
+    get_state = _BaseNonlinearSystem.get_state
+
+    set_state = _BaseNonlinearSystem.set_state

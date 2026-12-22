@@ -29,3 +29,9 @@ from . import horizon
 from .horizon import HorizonEstimator
 from .horizon import apply_shift
 from .horizon import cross_val_predict_horizon
+
+from . import datasets
+from .datasets import load_funky_lorenz
+
+__doc__ = """This package provides tools to analyze, simulate and design **dy**namical **s**ystems and **c**ontrol. 
+It also offers a number of machine learning models inspired by established algorithms from control theory."""

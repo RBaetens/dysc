@@ -1,7 +1,7 @@
 import numpy as np
 
-from .utils import _truncate_state
-from .utils import _untruncate_observation
+from ._utils import _truncate_state
+from ._utils import _untruncate_observation
 from .BaseKalmanFilter import BaseKalmanFilter
 from ..systems import _BaseLinearSystem
 
