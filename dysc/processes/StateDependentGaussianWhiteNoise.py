@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 
 from .BaseWhiteNoise import BaseWhiteNoise
@@ -67,8 +69,8 @@ class StateDependentGaussianWhiteNoise(BaseWhiteNoise):
 
     def __init__(self, 
                  n: int, 
-                 mu: function | np.ndarray, 
-                 cov: function, 
+                 mu: Callable | np.ndarray, 
+                 cov: Callable, 
                  seed: int | None = None):
 
         super().__init__(n=n, seed=seed)
