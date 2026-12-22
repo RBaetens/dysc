@@ -4,9 +4,10 @@ import numpy as np
 import numpy .typing as npt
 from sklearn.base import BaseEstimator, MetaEstimatorMixin, is_classifier, clone
 from sklearn.utils import get_tags
-from sklearn.metrics import r2_score
+from sklearn.metrics import r2_score, accuracy_score
 
-from .utils import checks
+from ..utils import checks
+from .utils import apply_shift, _check_Xy
 
 
 #####################
@@ -43,6 +44,15 @@ class HorizonEstimator(MetaEstimatorMixin, BaseEstimator):
 
         The number of instances of estimator used. Corresponds to 
         the length of horizon.
+    
+    - estimators_: list
+
+        List of the estimators for each element in horizon.
+
+    - horizon_: list
+
+        Version of horizon that is definitely a list, even if
+        horizon was int.
     """
 
     def __init__(self, 
@@ -171,9 +181,10 @@ class HorizonEstimator(MetaEstimatorMixin, BaseEstimator):
 
         return y
 
-    def score(self, X: np.ndarray, y: np.ndarray) -> float:
-        """Score the HorizonEstimator. Uses R2-score if estimator 
-        is a regressor and accuracy if estimator is a classifier.
+    def score(self, X: np.ndarray, y: np.ndarray, scoring: function | None = None) -> float:
+        """Score the HorizonEstimator. Uses r2_score by default if estimator 
+        is a regressor and accuracy_score if estimator is a classifier. 
+        The final score is the average of the scores for each element in horizon.
 
         ### Parameters
         - X: array
@@ -188,6 +199,14 @@ class HorizonEstimator(MetaEstimatorMixin, BaseEstimator):
             are the samples. Should be ordered chronologically and have 
             a constant sampling time. 
         
+        - scoring: function | None
+
+            A function from sklearn.metrics (or one that works similarly) 
+            that returns a score as a function of the true and predicted 
+            targets. When None, accuracy_score and r2_score 
+            are used for classifiers and regressors, respectively.
+            Default is None.
+        
         ### Returns
         - score: float
 
@@ -196,111 +215,25 @@ class HorizonEstimator(MetaEstimatorMixin, BaseEstimator):
 
         # Input checking
         _check_Xy(X, y)
+        if scoring is None:
+            no_score_provided = True
 
         # Get the right data for every element in horizon and score corresponding estimator
         scores = np.zeros(self.n_estimators_)
+
         for i in np.arange(self.n_estimators_):
             X_trim_i, y_trim_i = apply_shift(X, y, self.horizon_[i])
             y_trim_i_pred = self.estimators_[i].predict(X_trim_i)
-            if is_classifier(self):
-                scores[i] = np.mean(y_trim_i == y_trim_i_pred)
+
+            if no_score_provided:
+                if is_classifier(self):
+                    scores[i] = accuracy_score(y_trim_i, y_trim_i_pred)
+                else:
+                    scores[i] = r2_score(y_trim_i, y_trim_i_pred)
             else:
-                scores[i] = r2_score(y_trim_i, y_trim_i_pred)
+                scores[i] = scoring(y_trim_i, y_trim_i_pred)
+
         score = np.mean(scores)
         
         return score
-
-
-############################
-# INPUT CHECKING FUNCTIONS #
-############################
-
-def _check_Xy(X, y):
-    checks.is_mat(X, "X")
-    checks.is_mat(y, "y")
-
-    n_pts, _ = X.shape
-    n_pts_y, _ = y.shape
-    if n_pts != n_pts_y:
-        raise ValueError(f"X and y must have equal amount of rows, but are of shapes {X.shape} and {y.shape}, respectively.")
-    
-    return
-
-
-###############################
-# DATA MANIPULATION FUNCTIONS #
-###############################
-
-def apply_shift(X: np.ndarray, y: np.ndarray, shift: int) -> tuple[np.ndarray, np.ndarray]:
-    """Apply a shift to targets and features. Enables 
-    predicting past, present and future targets.
-
-    ### Parameters
-    - X: np.ndarray
-
-        2D np.ndarray where the columns are the features and the rows 
-        are the samples. Should be ordered chronologically and have 
-        a constant sampling time. 
-    
-    - y: array
-    
-        2D np.ndarray where the columns are the targets and the rows 
-        are the samples. Should be ordered chronologically and have 
-        a constant sampling time. 
-    
-    - shift: int
-
-        The shift to apply. Negative values result in data that allows 
-        predicting the past, positive in data that allows predicting 
-        the future. Outputs are shift rows shorter than the input.
-    
-    ### Returns
-    - X_trim: array
-
-        Shifted and trimmed copy of X.
-
-    - y_trim: array
-
-        Shifted and trimmed copy of y.
-    """
-
-    # Checks
-    checks.is_mat(X, "X")
-    checks.is_mat(y, "y")
-    checks.is_int(shift, "shift")
-
-    n_pts, _ = X.shape
-    n_pts_y, _ = y.shape
-    if n_pts != n_pts_y:
-        raise ValueError(f"X and y must have equal amount of rows, but are of shapes {X.shape} and {y.shape}, respectively.")
-
-    if np.abs(shift) >= n_pts:
-        raise ValueError(f"The absolute value of shift ({np.abs(shift)}) should be smaller than the number of samples ({n_pts}).")
-
-    # Actually apply shift to targets, sign change so that past is negative and future is positive
-    shift = -shift 
-    y_shift = np.roll(y, shift=shift, axis=0)
-    
-    # Trim targets and features accordingly
-    if shift == 0:
-        y_trim = y_shift
-        X_trim = X
-    elif shift > 0:
-        y_trim = y_shift[shift:]
-        X_trim = X[shift:]
-    else:
-        y_trim = y_shift[:shift]
-        X_trim = X[:shift]
-
-    return X_trim, y_trim
-
-
-#############################
-# MODEL SELECTION FUNCTIONS #
-#############################
-
-def cross_val_predict_horizon(estimator: HorizonEstimator, 
-                              X: np.ndarray, 
-                              y: np.ndarray) -> dict:
-    return
 

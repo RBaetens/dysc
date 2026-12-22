@@ -25,5 +25,7 @@ from .state_estimation import ContinuousExtendedKalmanFilter
 from . import error_models
 from .error_models import KnnErrors
 
-from . import HorizonEstimator
-from .HorizonEstimator import HorizonEstimator
+from . import horizon
+from .horizon import HorizonEstimator
+from .horizon import apply_shift
+from .horizon import cross_val_predict_horizon
